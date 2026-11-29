@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Exclude WebView cookies, session storage, and caches from cloud Auto Backup -->
+    <exclude domain="root" path="app_webview" />
+    <exclude domain="root" path="cache" />
+    <exclude domain="root" path="code_cache" />
+    <exclude domain="file" path="." />
+    <exclude domain="database" path="eshop_radar.db-wal" />
+    <exclude domain="database" path="eshop_radar.db-shm" />
+</full-backup-content>
