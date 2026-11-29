@@ -5,9 +5,10 @@ import android.net.Uri
 import android.webkit.SslErrorHandler
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.example.data.FavoritesRepository
+import com.example.data.GameCollectionRepository
 import com.example.data.RecentlyViewedRepository
 import com.example.database.EShopRadarDatabase
+import com.example.domain.GameCollectionStatus
 import com.example.domain.SupportedCurrency
 import com.example.domain.ThemeMode
 import com.example.domain.UrlSafetyValidator
@@ -50,6 +51,8 @@ class ExampleRobolectricTest {
     @Test
     fun `app name matches eShop Radar`() {
         assertEquals("eShop Radar", context.getString(R.string.app_name))
+        assertEquals("Keşfet", context.getString(R.string.nav_discover))
+        assertEquals("Koleksiyon", context.getString(R.string.nav_collection))
     }
 
     @Test
@@ -85,24 +88,33 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `room favorites repository adds and removes local games`() = runTest {
-        val repo = FavoritesRepository(database.favoriteGameDao())
-        assertTrue(repo.favorites.first().isEmpty())
+    fun `room game collection repository persists status budget and region`() = runTest {
+        val repo = GameCollectionRepository(database.collectionGameDao())
+        assertTrue(repo.games.first().isEmpty())
 
-        val id = repo.addFavorite(
+        val id = repo.addGame(
             title = "Hollow Knight",
             rawUrl = "https://eshop-prices.com/games/500-hollow-knight",
-            rawNotes = "Wait for sale"
+            status = GameCollectionStatus.WAITING_DEAL,
+            notedPrice = 149.0,
+            targetBudget = 160.0,
+            storeRegion = "Japonya",
+            rawNotes = "İndirimde al"
         )
 
-        val saved = repo.favorites.first()
+        val saved = repo.games.first()
         assertEquals(1, saved.size)
         assertEquals("Hollow Knight", saved.first().title)
         assertEquals("500-hollow-knight", saved.first().gameSlug)
-        assertEquals("Wait for sale", saved.first().notes)
+        assertEquals(GameCollectionStatus.WAITING_DEAL, saved.first().status)
+        assertEquals("Japonya", saved.first().storeRegion)
+        assertTrue(saved.first().isWithinBudget)
 
-        repo.removeFavorite(id)
-        assertTrue(repo.favorites.first().isEmpty())
+        repo.updateStatus(saved.first(), GameCollectionStatus.PLAYING)
+        assertEquals(GameCollectionStatus.PLAYING, repo.games.first().first().status)
+
+        repo.removeGame(id)
+        assertTrue(repo.games.first().isEmpty())
     }
 
     @Test
@@ -110,11 +122,9 @@ class ExampleRobolectricTest {
         val repo = RecentlyViewedRepository(database.recentlyViewedDao())
         assertTrue(repo.recentlyViewed.first().isEmpty())
 
-        // Homepage should NOT pollute recently viewed games
         repo.recordPageVisit("https://eshop-prices.com/?currency=TRY", "eShop-Prices")
         assertTrue(repo.recentlyViewed.first().isEmpty())
 
-        // Game detail page SHOULD be recorded cleanly without scraping
         repo.recordPageVisit(
             "https://eshop-prices.com/games/123-hades?currency=TRY",
             "Hades - eShop-Prices"
@@ -141,21 +151,17 @@ class ExampleRobolectricTest {
             onBlockedLinkCallback = { blockedCount++ }
         )
 
-        // Trusted origin stays inside WebView (returns false)
         @Suppress("DEPRECATION")
         assertFalse(client.shouldOverrideUrlLoading(null, "https://eshop-prices.com/games/123-hades"))
 
-        // External HTTPS link opens externally (returns true)
         @Suppress("DEPRECATION")
         assertTrue(client.shouldOverrideUrlLoading(null, "https://www.nintendo.com/store"))
         assertEquals("https://www.nintendo.com/store", externalUri.toString())
 
-        // Unsafe scheme is blocked (returns true)
         @Suppress("DEPRECATION")
         assertTrue(client.shouldOverrideUrlLoading(null, "javascript:alert(1)"))
         assertEquals(1, blockedCount)
 
-        // SSL errors must be reported and never proceeded
         client.onReceivedSslError(null, null as SslErrorHandler?, null)
         assertTrue(capturedError is WebViewErrorState.SslSecurityError)
     }

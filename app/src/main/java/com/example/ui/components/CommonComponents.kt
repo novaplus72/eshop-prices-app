@@ -26,11 +26,19 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.LocalOffer
+import androidx.compose.material.icons.rounded.ShoppingBag
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -57,17 +65,26 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.FavoritesRepository
-import com.example.domain.FavoriteCategory
+import com.example.data.GameCollectionRepository
+import com.example.domain.GameCollectionStatus
 import com.example.domain.SupportedCurrency
 import com.example.domain.UrlSafetyValidator
 
+private val QUICK_STORE_REGIONS = listOf("Japonya", "Polonya", "Arjantin", "ABD", "Güney Afrika", "Avrupa")
+
 @StringRes
-fun FavoriteCategory.labelRes(): Int = when (this) {
-    FavoriteCategory.WISHLIST -> R.string.favorites_category_wishlist
-    FavoriteCategory.WAITING_SALE -> R.string.favorites_category_waiting_sale
-    FavoriteCategory.PRIORITY -> R.string.favorites_category_priority
-    FavoriteCategory.BACKLOG -> R.string.favorites_category_backlog
+fun GameCollectionStatus.labelRes(): Int = when (this) {
+    GameCollectionStatus.TO_BUY -> R.string.collection_status_to_buy
+    GameCollectionStatus.WAITING_DEAL -> R.string.collection_status_waiting_deal
+    GameCollectionStatus.PLAYING -> R.string.collection_status_playing
+    GameCollectionStatus.COMPLETED -> R.string.collection_status_completed
+}
+
+fun GameCollectionStatus.icon(): ImageVector = when (this) {
+    GameCollectionStatus.TO_BUY -> Icons.Rounded.ShoppingBag
+    GameCollectionStatus.WAITING_DEAL -> Icons.Rounded.LocalOffer
+    GameCollectionStatus.PLAYING -> Icons.Rounded.SportsEsports
+    GameCollectionStatus.COMPLETED -> Icons.Rounded.CheckCircle
 }
 
 @Composable
@@ -220,38 +237,49 @@ fun EmptyStateCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AddFavoriteDialog(
+fun CollectionGameDialog(
     isEditMode: Boolean = false,
     initialTitle: String = "",
     initialUrl: String = "",
+    initialStatus: GameCollectionStatus = GameCollectionStatus.TO_BUY,
+    initialNotedPrice: Double? = null,
+    initialTargetBudget: Double? = null,
+    initialStoreRegion: String = "",
+    initialRating: Int? = null,
     initialNotes: String = "",
-    initialTargetPrice: Double? = null,
-    initialCategory: FavoriteCategory = FavoriteCategory.WISHLIST,
     currency: SupportedCurrency = SupportedCurrency.TRY,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)? = null,
     onConfirm: (
         title: String,
         url: String?,
-        notes: String?,
-        targetPrice: Double?,
-        category: FavoriteCategory
+        status: GameCollectionStatus,
+        notedPrice: Double?,
+        targetBudget: Double?,
+        storeRegion: String?,
+        rating: Int?,
+        notes: String?
     ) -> Unit
 ) {
     var title by rememberSaveable { mutableStateOf(initialTitle) }
     var url by rememberSaveable { mutableStateOf(initialUrl) }
-    var notes by rememberSaveable { mutableStateOf(initialNotes) }
-    var targetPriceText by rememberSaveable {
-        mutableStateOf(
-            initialTargetPrice?.let { FavoritesRepository.formatTargetPrice(it) } ?: ""
-        )
+    var selectedStatusKey by rememberSaveable { mutableStateOf(initialStatus.storageKey) }
+    var notedPriceText by rememberSaveable {
+        mutableStateOf(initialNotedPrice?.let { GameCollectionRepository.formatAmount(it) } ?: "")
     }
-    var selectedCategoryKey by rememberSaveable { mutableStateOf(initialCategory.storageKey) }
+    var targetBudgetText by rememberSaveable {
+        mutableStateOf(initialTargetBudget?.let { GameCollectionRepository.formatAmount(it) } ?: "")
+    }
+    var storeRegion by rememberSaveable { mutableStateOf(initialStoreRegion) }
+    var rating by rememberSaveable { mutableStateOf(initialRating ?: 0) }
+    var notes by rememberSaveable { mutableStateOf(initialNotes) }
+
     var showNameError by rememberSaveable { mutableStateOf(false) }
     var showUrlError by rememberSaveable { mutableStateOf(false) }
-    var showPriceError by rememberSaveable { mutableStateOf(false) }
+    var showNotedPriceError by rememberSaveable { mutableStateOf(false) }
+    var showBudgetError by rememberSaveable { mutableStateOf(false) }
 
-    val selectedCategory = FavoriteCategory.fromKey(selectedCategoryKey)
+    val selectedStatus = GameCollectionStatus.fromKey(selectedStatusKey)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -260,8 +288,8 @@ fun AddFavoriteDialog(
         title = {
             Text(
                 text = stringResource(
-                    if (isEditMode) R.string.favorites_dialog_edit_title
-                    else R.string.favorites_dialog_title
+                    if (isEditMode) R.string.collection_dialog_edit_title
+                    else R.string.collection_dialog_add_title
                 ),
                 style = MaterialTheme.typography.titleLarge
             )
@@ -277,68 +305,22 @@ fun AddFavoriteDialog(
                         title = it
                         if (showNameError && it.isNotBlank()) showNameError = false
                     },
-                    label = { Text(stringResource(R.string.favorites_game_name_label)) },
-                    placeholder = { Text(stringResource(R.string.favorites_game_name_placeholder)) },
+                    label = { Text(stringResource(R.string.collection_field_title_label)) },
+                    placeholder = { Text(stringResource(R.string.collection_field_title_placeholder)) },
                     singleLine = true,
                     isError = showNameError,
                     supportingText = if (showNameError) {
-                        { Text(stringResource(R.string.favorites_name_required)) }
+                        { Text(stringResource(R.string.collection_error_title_required)) }
                     } else null,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("favorite_name_input")
-                )
-
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = {
-                        url = it
-                        if (showUrlError) showUrlError = false
-                    },
-                    label = { Text(stringResource(R.string.favorites_game_url_label)) },
-                    placeholder = { Text(stringResource(R.string.favorites_game_url_placeholder)) },
-                    singleLine = true,
-                    isError = showUrlError,
-                    supportingText = if (showUrlError) {
-                        { Text(stringResource(R.string.favorites_url_invalid)) }
-                    } else null,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("favorite_url_input")
-                )
-
-                OutlinedTextField(
-                    value = targetPriceText,
-                    onValueChange = {
-                        targetPriceText = it
-                        if (showPriceError) showPriceError = false
-                    },
-                    label = {
-                        Text(
-                            stringResource(
-                                R.string.favorites_target_price_label,
-                                currency.code
-                            )
-                        )
-                    },
-                    placeholder = { Text(stringResource(R.string.favorites_target_price_placeholder)) },
-                    singleLine = true,
-                    isError = showPriceError,
-                    supportingText = if (showPriceError) {
-                        { Text(stringResource(R.string.favorites_target_price_invalid)) }
-                    } else null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("favorite_target_price_input")
+                        .testTag("collection_title_input")
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = stringResource(R.string.favorites_category_label),
+                        text = stringResource(R.string.collection_field_status_label),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -346,12 +328,153 @@ fun AddFavoriteDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        FavoriteCategory.entries.forEach { category ->
+                        GameCollectionStatus.entries.forEach { status ->
                             FilterChip(
-                                selected = selectedCategory == category,
-                                onClick = { selectedCategoryKey = category.storageKey },
-                                label = { Text(stringResource(category.labelRes())) }
+                                selected = selectedStatus == status,
+                                onClick = { selectedStatusKey = status.storageKey },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = status.icon(),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text(stringResource(status.labelRes())) },
+                                modifier = Modifier.testTag("collection_status_choice_${status.name.lowercase()}")
                             )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = notedPriceText,
+                        onValueChange = {
+                            notedPriceText = it
+                            if (showNotedPriceError) showNotedPriceError = false
+                        },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string.collection_field_noted_price_label,
+                                    currency.code
+                                )
+                            )
+                        },
+                        placeholder = { Text(stringResource(R.string.collection_field_noted_price_placeholder)) },
+                        singleLine = true,
+                        isError = showNotedPriceError,
+                        supportingText = if (showNotedPriceError) {
+                            { Text(stringResource(R.string.collection_error_amount_invalid)) }
+                        } else null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("collection_noted_price_input")
+                    )
+
+                    OutlinedTextField(
+                        value = targetBudgetText,
+                        onValueChange = {
+                            targetBudgetText = it
+                            if (showBudgetError) showBudgetError = false
+                        },
+                        label = {
+                            Text(
+                                stringResource(
+                                    R.string.collection_field_target_budget_label,
+                                    currency.code
+                                )
+                            )
+                        },
+                        placeholder = { Text(stringResource(R.string.collection_field_target_budget_placeholder)) },
+                        singleLine = true,
+                        isError = showBudgetError,
+                        supportingText = if (showBudgetError) {
+                            { Text(stringResource(R.string.collection_error_amount_invalid)) }
+                        } else null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("collection_target_budget_input")
+                    )
+                }
+
+                OutlinedTextField(
+                    value = storeRegion,
+                    onValueChange = { storeRegion = it },
+                    label = { Text(stringResource(R.string.collection_field_region_label)) },
+                    placeholder = { Text(stringResource(R.string.collection_field_region_placeholder)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("collection_region_input")
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    QUICK_STORE_REGIONS.forEach { preset ->
+                        AssistChip(
+                            onClick = { storeRegion = preset },
+                            label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = {
+                        url = it
+                        if (showUrlError) showUrlError = false
+                    },
+                    label = { Text(stringResource(R.string.collection_field_url_label)) },
+                    placeholder = { Text(stringResource(R.string.collection_field_url_placeholder)) },
+                    singleLine = true,
+                    isError = showUrlError,
+                    supportingText = if (showUrlError) {
+                        { Text(stringResource(R.string.collection_error_url_invalid)) }
+                    } else null,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("collection_url_input")
+                )
+
+                // Optional 1-5 Star Personal Rating
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = stringResource(R.string.collection_field_rating_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        for (star in 1..5) {
+                            val active = star <= rating
+                            IconButton(
+                                onClick = { rating = if (rating == star) 0 else star },
+                                modifier = Modifier.testTag("collection_rating_star_$star")
+                            ) {
+                                Icon(
+                                    imageVector = if (active) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                    contentDescription = "$star / 5",
+                                    tint = if (active) {
+                                        MaterialTheme.colorScheme.tertiary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -359,13 +482,13 @@ fun AddFavoriteDialog(
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
-                    label = { Text(stringResource(R.string.favorites_game_notes_label)) },
-                    placeholder = { Text(stringResource(R.string.favorites_game_notes_placeholder)) },
+                    label = { Text(stringResource(R.string.collection_field_notes_label)) },
+                    placeholder = { Text(stringResource(R.string.collection_field_notes_placeholder)) },
                     maxLines = 2,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("favorite_notes_input")
+                        .testTag("collection_notes_input")
                 )
 
                 if (isEditMode && onDelete != null) {
@@ -373,10 +496,10 @@ fun AddFavoriteDialog(
                         onClick = onDelete,
                         modifier = Modifier
                             .align(Alignment.Start)
-                            .testTag("favorite_dialog_delete_button")
+                            .testTag("collection_dialog_delete_button")
                     ) {
                         Text(
-                            text = stringResource(R.string.action_remove_favorite),
+                            text = stringResource(R.string.action_remove_from_collection),
                             color = MaterialTheme.colorScheme.error
                         )
                     }
@@ -388,22 +511,27 @@ fun AddFavoriteDialog(
                 onClick = {
                     val trimmedTitle = title.trim()
                     val validUrl = UrlSafetyValidator.isValidOptionalUserUrl(url)
-                    val validPrice = UrlSafetyValidator.isValidOptionalTargetPrice(targetPriceText)
+                    val validNoted = UrlSafetyValidator.isValidOptionalTargetPrice(notedPriceText)
+                    val validBudget = UrlSafetyValidator.isValidOptionalTargetPrice(targetBudgetText)
                     showNameError = trimmedTitle.isEmpty()
                     showUrlError = !validUrl
-                    showPriceError = !validPrice
-                    if (!showNameError && !showUrlError && !showPriceError) {
+                    showNotedPriceError = !validNoted
+                    showBudgetError = !validBudget
+                    if (!showNameError && !showUrlError && !showNotedPriceError && !showBudgetError) {
                         onConfirm(
                             trimmedTitle,
                             UrlSafetyValidator.normalizeOptionalUrl(url),
-                            notes.trim().ifEmpty { null },
-                            UrlSafetyValidator.parseOptionalTargetPrice(targetPriceText),
-                            selectedCategory
+                            selectedStatus,
+                            UrlSafetyValidator.parseOptionalTargetPrice(notedPriceText),
+                            UrlSafetyValidator.parseOptionalTargetPrice(targetBudgetText),
+                            storeRegion.trim().ifEmpty { null },
+                            rating.takeIf { it in 1..5 },
+                            notes.trim().ifEmpty { null }
                         )
                     }
                 },
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.testTag("favorite_save_button")
+                modifier = Modifier.testTag("collection_save_button")
             ) {
                 Text(
                     stringResource(
@@ -415,8 +543,100 @@ fun AddFavoriteDialog(
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.testTag("favorite_cancel_button")
+                modifier = Modifier.testTag("collection_cancel_button")
             ) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+fun MonthlyBudgetDialog(
+    initialBudget: Double?,
+    currency: SupportedCurrency,
+    onDismiss: () -> Unit,
+    onSave: (Double?) -> Unit
+) {
+    var budgetText by rememberSaveable {
+        mutableStateOf(initialBudget?.let { GameCollectionRepository.formatAmount(it) } ?: "")
+    }
+    var showError by rememberSaveable { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Text(
+                text = stringResource(R.string.budget_dialog_title),
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = stringResource(R.string.budget_dialog_desc),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = budgetText,
+                    onValueChange = {
+                        budgetText = it
+                        if (showError) showError = false
+                    },
+                    label = {
+                        Text(stringResource(R.string.budget_dialog_input_label, currency.code))
+                    },
+                    placeholder = { Text(stringResource(R.string.budget_dialog_input_placeholder)) },
+                    singleLine = true,
+                    isError = showError,
+                    supportingText = if (showError) {
+                        { Text(stringResource(R.string.collection_error_amount_invalid)) }
+                    } else null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("budget_limit_input")
+                )
+                if (initialBudget != null) {
+                    TextButton(
+                        onClick = { onSave(null) },
+                        modifier = Modifier.testTag("budget_limit_clear_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_clear),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = budgetText.trim()
+                    if (trimmed.isEmpty()) {
+                        onSave(null)
+                        return@Button
+                    }
+                    val parsed = UrlSafetyValidator.parseOptionalTargetPrice(trimmed)
+                    if (parsed == null) {
+                        showError = true
+                    } else {
+                        onSave(parsed)
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("budget_limit_save_button")
+            ) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.action_cancel))
             }
         }

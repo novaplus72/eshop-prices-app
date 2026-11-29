@@ -3,9 +3,9 @@ package com.example.ui.screens
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.example.data.FavoritesRepository
+import com.example.data.GameCollectionRepository
 import com.example.data.RecentlyViewedRepository
-import com.example.domain.FavoriteGame
+import com.example.domain.CollectionSummary
 import com.example.domain.RecentlyViewedItem
 import com.example.domain.SupportedCurrency
 import com.example.settings.UserPreferencesRepository
@@ -18,33 +18,28 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-data class HomeUiState(
-    val favoritesCount: Int = 0,
-    val pinnedFavorites: List<FavoriteGame> = emptyList(),
+data class DiscoverUiState(
+    val collectionSummary: CollectionSummary = CollectionSummary(),
     val recentlyViewed: List<RecentlyViewedItem> = emptyList(),
     val activeCurrency: SupportedCurrency = SupportedCurrency.TRY,
-    val priceAlertsEnabled: Boolean = false,
     val recentSearches: List<String> = emptyList()
 )
 
-class HomeViewModel(
-    favoritesRepository: FavoritesRepository,
+class DiscoverViewModel(
+    gameCollectionRepository: GameCollectionRepository,
     private val recentlyViewedRepository: RecentlyViewedRepository,
     private val userPreferencesRepository: UserPreferencesRepository
 ) : ViewModel() {
 
-    val uiState: StateFlow<HomeUiState> = combine(
-        favoritesRepository.favoritesCount,
-        favoritesRepository.pinnedFavorites,
+    val uiState: StateFlow<DiscoverUiState> = combine(
+        gameCollectionRepository.games,
         recentlyViewedRepository.recentlyViewed,
         userPreferencesRepository.preferences
-    ) { favCount, pinned, recent, prefs ->
-        HomeUiState(
-            favoritesCount = favCount,
-            pinnedFavorites = pinned,
+    ) { games, recent, prefs ->
+        DiscoverUiState(
+            collectionSummary = CollectionSummary.fromGames(games),
             recentlyViewed = recent,
             activeCurrency = prefs.currency,
-            priceAlertsEnabled = prefs.priceAlertsEnabled,
             recentSearches = prefs.recentSearches
         )
     }
@@ -53,18 +48,12 @@ class HomeViewModel(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = HomeUiState()
+            initialValue = DiscoverUiState()
         )
 
     fun recordSearch(query: String) {
         viewModelScope.launch {
             userPreferencesRepository.addRecentSearch(query)
-        }
-    }
-
-    fun removeRecentSearch(query: String) {
-        viewModelScope.launch {
-            userPreferencesRepository.removeRecentSearch(query)
         }
     }
 
@@ -81,14 +70,14 @@ class HomeViewModel(
     }
 
     class Factory(
-        private val favoritesRepository: FavoritesRepository,
+        private val gameCollectionRepository: GameCollectionRepository,
         private val recentlyViewedRepository: RecentlyViewedRepository,
         private val userPreferencesRepository: UserPreferencesRepository
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return HomeViewModel(
-                favoritesRepository = favoritesRepository,
+            return DiscoverViewModel(
+                gameCollectionRepository = gameCollectionRepository,
                 recentlyViewedRepository = recentlyViewedRepository,
                 userPreferencesRepository = userPreferencesRepository
             ) as T

@@ -6,7 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -45,10 +44,13 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.FindInPage
 import androidx.compose.material.icons.rounded.GppBad
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -56,10 +58,12 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocalOffer
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NewReleases
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
@@ -79,7 +83,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -109,34 +115,35 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.data.FavoritesRepository
+import com.example.data.GameCollectionRepository
+import com.example.domain.CollectionGame
 import com.example.domain.EShopPageContext
 import com.example.domain.EShopSection
-import com.example.domain.FavoriteGame
 import com.example.domain.SupportedCurrency
 import com.example.domain.WebViewErrorState
 import com.example.ui.components.AppMotionSpecs
 import com.example.ui.components.StatusPill
-import com.example.ui.theme.NeonMagenta
+import com.example.ui.components.icon
+import com.example.ui.components.labelRes
+import com.example.ui.theme.EShopRadarThemeTokens
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.StateFlow
 
 private val ESHOP_SECTIONS = listOf(
-    Triple(EShopSection.HOME, R.string.home_section_home, Icons.Rounded.Home),
-    Triple(EShopSection.ON_SALE, R.string.home_section_on_sale, Icons.Rounded.LocalOffer),
-    Triple(EShopSection.POPULAR, R.string.home_section_popular, Icons.Rounded.TrendingUp),
-    Triple(EShopSection.NEW_RELEASES, R.string.home_section_new, Icons.Rounded.NewReleases),
-    Triple(EShopSection.ALL_PRICES, R.string.home_section_all_prices, Icons.Rounded.ViewList)
+    Triple(EShopSection.HOME, R.string.discover_section_home, Icons.Rounded.Home),
+    Triple(EShopSection.ON_SALE, R.string.discover_section_on_sale, Icons.Rounded.LocalOffer),
+    Triple(EShopSection.POPULAR, R.string.discover_section_popular, Icons.Rounded.TrendingUp),
+    Triple(EShopSection.NEW_RELEASES, R.string.discover_section_new, Icons.Rounded.NewReleases),
+    Triple(EShopSection.ALL_PRICES, R.string.discover_section_all_prices, Icons.Rounded.ViewList)
 )
 
 /**
- * Redesigned, deeply integrated eShop-Prices WebView screen:
+ * Integrated eShop-Prices WebView screen:
  * - Synchronized top section tabs highlighting the active site page (pure URL context).
  * - Expandable native quick-search bar right inside the eShop header.
- * - Floating context-aware Game Companion HUD with a single "Favorilere Ekle" / "Favorilerde · Düzenle" CTA
- *   plus saved budget/price telemetry for quick comparison against the live site.
+ * - Floating context-aware Game Companion HUD integrated with the Game Collection & Budget system.
  * - Isolated progress strip & tab-hidden WebView pause for high frame rates and lower battery draw.
  * - Preserves live site content untouched with zero scraping or JS injection.
  */
@@ -144,9 +151,11 @@ private val ESHOP_SECTIONS = listOf(
 fun EShopWebViewHost(
     controller: EShopWebViewController,
     selectedCurrency: SupportedCurrency,
-    savedFavorites: List<FavoriteGame>,
+    monthlyGameBudget: Double?,
+    savedCollection: List<CollectionGame>,
+    isDarkTheme: Boolean,
     isVisible: Boolean,
-    onOpenFavoriteEditor: (title: String, url: String, existing: FavoriteGame?) -> Unit,
+    onOpenCollectionEditor: (title: String, url: String, existing: CollectionGame?, prefilledPrice: Double?) -> Unit,
     onCurrencyChipClick: () -> Unit,
     onSearchRecorded: (String) -> Unit,
     onSharePageClick: (title: String, url: String) -> Unit,
@@ -155,12 +164,19 @@ fun EShopWebViewHost(
     modifier: Modifier = Modifier
 ) {
     val uiState by controller.uiState.collectAsStateWithLifecycle()
-    val isHeaderVisible by controller.isHeaderVisibleFlow.collectAsStateWithLifecycle()
+    val headerRevealRequest by controller.headerRevealRequestFlow.collectAsStateWithLifecycle()
+    val blockedTrackerCount by controller.blockedRequestsCountFlow.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val backgroundColorArgb = MaterialTheme.colorScheme.background.toArgb()
+    val toolbarColorArgb = MaterialTheme.colorScheme.surfaceContainerLowest.toArgb()
 
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    var findExpanded by rememberSaveable { mutableStateOf(false) }
+    var showToolsSheet by rememberSaveable { mutableStateOf(false) }
+    var showCalculatorSheet by rememberSaveable { mutableStateOf(false) }
     var measuredHeaderHeightPx by remember { mutableIntStateOf(0) }
+    val headerCollapseOffsetPx = remember { mutableFloatStateOf(0f) }
+    var webViewContainerRef by remember { mutableStateOf<EShopCollapsibleWebViewContainer?>(null) }
 
     LaunchedEffect(selectedCurrency) {
         controller.onCurrencyPreferenceChanged(selectedCurrency)
@@ -168,6 +184,10 @@ fun EShopWebViewHost(
 
     LaunchedEffect(isVisible) {
         controller.setTabActive(isVisible)
+        if (!isVisible && findExpanded) {
+            findExpanded = false
+            controller.clearFindInPage()
+        }
     }
 
     LaunchedEffect(backgroundColorArgb, uiState.webViewGeneration) {
@@ -185,25 +205,35 @@ fun EShopWebViewHost(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            controller.setOnScrollChangedObserver(null)
         }
     }
 
-    BackHandler(enabled = isVisible && (searchExpanded || uiState.canGoBack)) {
-        if (searchExpanded) {
-            searchExpanded = false
-        } else {
-            controller.goBack()
+    BackHandler(enabled = isVisible && (searchExpanded || findExpanded || uiState.canGoBack)) {
+        when {
+            findExpanded -> {
+                findExpanded = false
+                controller.clearFindInPage()
+            }
+            searchExpanded -> {
+                searchExpanded = false
+            }
+            else -> controller.goBack()
         }
     }
 
-    // Match the currently viewed game page against Room favorites via game slug or exact URL
-    val matchingFavorite = remember(uiState.currentGameSlug, uiState.currentUrl, savedFavorites) {
+    // Match the currently viewed game page against Room collection via game slug or exact URL
+    val matchingGame = remember(uiState.currentGameSlug, uiState.currentUrl, savedCollection) {
         val slug = uiState.currentGameSlug
         if (slug != null) {
-            savedFavorites.firstOrNull { it.gameSlug == slug || it.url == uiState.currentUrl }
+            savedCollection.firstOrNull { it.gameSlug == slug || it.url == uiState.currentUrl }
         } else {
             null
         }
+    }
+
+    val plannedCollectionGames = remember(savedCollection) {
+        savedCollection.filter { it.isPlannedPurchase }
     }
 
     val cleanCurrentTitle = remember(uiState.pageTitle) {
@@ -219,17 +249,40 @@ fun EShopWebViewHost(
         uiState.errorState == WebViewErrorState.None &&
         uiState.pageContext == EShopPageContext.GAME_DETAIL
 
-    val showHeader = isHeaderVisible ||
-        searchExpanded ||
+    val lockHeaderVisible = searchExpanded ||
+        findExpanded ||
         uiState.isSecurityVerification ||
         uiState.errorState != WebViewErrorState.None ||
         uiState.isViewingOfflineCache
 
-    val headerRevealProgress by animateFloatAsState(
-        targetValue = if (showHeader) 1f else 0f,
-        animationSpec = AppMotionSpecs.standardTween(240),
-        label = "headerRevealProgress"
-    )
+    LaunchedEffect(lockHeaderVisible, webViewContainerRef) {
+        val container = webViewContainerRef
+        if (container != null) {
+            container.setHeaderLockedVisible(lockHeaderVisible)
+        } else if (lockHeaderVisible) {
+            headerCollapseOffsetPx.floatValue = 0f
+        }
+    }
+
+    LaunchedEffect(headerRevealRequest) {
+        if (headerRevealRequest > 0) {
+            webViewContainerRef?.revealHeaderAnimated()
+        }
+    }
+
+    LaunchedEffect(measuredHeaderHeightPx, webViewContainerRef) {
+        if (measuredHeaderHeightPx > 0) {
+            webViewContainerRef?.updateHeaderHeight(measuredHeaderHeightPx)
+        }
+    }
+
+    val isHeaderFullyHidden by remember {
+        derivedStateOf {
+            !lockHeaderVisible &&
+                measuredHeaderHeightPx > 0 &&
+                headerCollapseOffsetPx.floatValue >= measuredHeaderHeightPx - 4f
+        }
+    }
 
     Column(
         modifier = modifier
@@ -250,58 +303,87 @@ fun EShopWebViewHost(
                 .fillMaxWidth()
                 .clipToBounds()
         ) {
-            // Constant fillMaxSize() WebView placed via placement-only IntOffset in lockstep with
-            // the header: zero Chromium resize/CSS reflows, exact touch hit-testing, and no extra
-            // offscreen RenderNode layer on AndroidView.
+            // Native finger-locked container keeps WebView at constant size (zero Chromium reflows)
+            // and moves WebView.translationY 1:1 with the header in stationary touch coordinates,
+            // making both slow crawls and fast flings completely smooth with zero oscillation.
             if (uiState.errorState !is WebViewErrorState.RendererCrashed) {
                 androidx.compose.runtime.key(uiState.webViewGeneration) {
                     AndroidView(
-                        factory = {
-                            controller.getOrCreateWebView(
+                        factory = { ctx ->
+                            val webView = controller.getOrCreateWebView(
                                 initialCurrency = selectedCurrency,
                                 loadInitialUrlNow = isVisible
                             ).also { view ->
-                                (view.parent as? ViewGroup)?.removeView(view)
                                 view.setBackgroundColor(backgroundColorArgb)
                             }
+                            EShopCollapsibleWebViewContainer(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                attachWebView(webView)
+                                setOnCollapseOffsetChangedListener { offset ->
+                                    headerCollapseOffsetPx.floatValue = offset
+                                }
+                                if (measuredHeaderHeightPx > 0) {
+                                    updateHeaderHeight(measuredHeaderHeightPx)
+                                }
+                                setHeaderLockedVisible(lockHeaderVisible)
+                                webViewContainerRef = this
+                                controller.setOnScrollChangedObserver { scrollY, oldScrollY ->
+                                    onWebViewScrollChanged(scrollY, oldScrollY)
+                                }
+                            }
                         },
-                        update = { view ->
+                        update = { container ->
+                            webViewContainerRef = container
+                            val webView = controller.getOrCreateWebView(
+                                initialCurrency = selectedCurrency,
+                                loadInitialUrlNow = isVisible
+                            )
+                            container.attachWebView(webView)
                             val shouldShow = isVisible && uiState.errorState == WebViewErrorState.None
-                            view.visibility = if (shouldShow) View.VISIBLE else View.GONE
-                            view.isFocusable = shouldShow
-                            view.isFocusableInTouchMode = shouldShow
+                            webView.visibility = if (shouldShow) View.VISIBLE else View.GONE
+                            webView.isFocusable = shouldShow
+                            webView.isFocusableInTouchMode = shouldShow
+                            container.visibility = if (shouldShow) View.VISIBLE else View.GONE
+                            if (measuredHeaderHeightPx > 0) {
+                                container.updateHeaderHeight(measuredHeaderHeightPx)
+                            }
+                            container.setHeaderLockedVisible(lockHeaderVisible)
                         },
                         modifier = Modifier
                             .fillMaxSize()
-                            .offset {
-                                IntOffset(
-                                    x = 0,
-                                    y = (measuredHeaderHeightPx * headerRevealProgress).roundToInt()
-                                )
-                            }
                             .testTag("eshop_webview")
                     )
                 }
             }
 
-            // Auto-hiding collapsible top header + offline cache banner + isolated progress bar
+            // Auto-hiding collapsible top header + offline cache banner + isolated progress bar.
+            // Reads headerCollapseOffsetPx only in placement & draw phases -> zero recompositions during drag!
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .onSizeChanged { size ->
-                        if (size.height > 0) {
+                        if (size.height > 0 && size.height != measuredHeaderHeightPx) {
                             measuredHeaderHeightPx = size.height
                         }
                     }
                     .offset {
                         IntOffset(
                             x = 0,
-                            y = (-measuredHeaderHeightPx * (1f - headerRevealProgress)).roundToInt()
+                            y = -headerCollapseOffsetPx.floatValue.roundToInt()
                         )
                     }
                     .graphicsLayer {
-                        alpha = (headerRevealProgress * 1.15f).coerceIn(0f, 1f)
+                        val h = measuredHeaderHeightPx.toFloat()
+                        val reveal = if (h > 0f) {
+                            1f - (headerCollapseOffsetPx.floatValue / h).coerceIn(0f, 1f)
+                        } else {
+                            1f
+                        }
+                        alpha = (reveal * 1.15f).coerceIn(0f, 1f)
                     }
             ) {
                 EShopIntegratedHeader(
@@ -309,10 +391,26 @@ fun EShopWebViewHost(
                     cleanTitle = cleanCurrentTitle,
                     selectedCurrency = selectedCurrency,
                     searchExpanded = searchExpanded,
+                    findExpanded = findExpanded,
                     onSearchExpandedChange = { expanded ->
+                        if (expanded && findExpanded) {
+                            findExpanded = false
+                            controller.clearFindInPage()
+                        }
                         searchExpanded = expanded
                         if (expanded) controller.showHeader()
                     },
+                    onFindExpandedChange = { expanded ->
+                        if (expanded) {
+                            searchExpanded = false
+                            controller.showHeader()
+                        } else {
+                            controller.clearFindInPage()
+                        }
+                        findExpanded = expanded
+                    },
+                    onFindQueryChange = { query -> controller.findInPage(query) },
+                    onFindNext = { forward -> controller.findNextMatch(forward) },
                     onBack = { controller.goBack() },
                     onForward = { controller.goForward() },
                     onReload = { controller.reload() },
@@ -323,8 +421,14 @@ fun EShopWebViewHost(
                         controller.searchEShop(query, selectedCurrency)
                     },
                     onCurrencyClick = onCurrencyChipClick,
+                    onOpenTools = { showToolsSheet = true },
+                    onOpenCalculator = { showCalculatorSheet = true },
+                    onToggleDesktopMode = { controller.toggleDesktopMode() },
+                    onOpenInCustomTab = {
+                        controller.openCurrentInCustomTab(toolbarColorArgb, isDarkTheme)
+                    },
                     onSaveCurrentPage = {
-                        onOpenFavoriteEditor(cleanCurrentTitle, uiState.currentUrl, matchingFavorite)
+                        onOpenCollectionEditor(cleanCurrentTitle, uiState.currentUrl, matchingGame, null)
                     },
                     onSharePage = { onSharePageClick(cleanCurrentTitle, uiState.currentUrl) },
                     onCopyLink = { onCopyLinkClick(uiState.currentUrl) },
@@ -334,6 +438,18 @@ fun EShopWebViewHost(
                         onCacheCleared()
                     }
                 )
+
+                AnimatedVisibility(
+                    visible = uiState.isSecurityVerification && uiState.errorState == WebViewErrorState.None,
+                    enter = fadeIn(AppMotionSpecs.standardTween(AppMotionSpecs.FAST_MS)),
+                    exit = fadeOut(AppMotionSpecs.standardTween(AppMotionSpecs.FAST_MS))
+                ) {
+                    VerificationHelperBanner(
+                        onOpenInCustomTab = {
+                            controller.openCurrentInCustomTab(toolbarColorArgb, isDarkTheme)
+                        }
+                    )
+                }
 
                 AnimatedVisibility(
                     visible = uiState.isViewingOfflineCache && uiState.errorState == WebViewErrorState.None,
@@ -355,7 +471,7 @@ fun EShopWebViewHost(
 
             // Subtle wide-screen top reveal pill so users can tap or scroll up to restore the header immediately
             androidx.compose.animation.AnimatedVisibility(
-                visible = !showHeader && isVisible && uiState.errorState == WebViewErrorState.None,
+                visible = isHeaderFullyHidden && isVisible && uiState.errorState == WebViewErrorState.None,
                 enter = slideInVertically(
                     animationSpec = AppMotionSpecs.standardTween(AppMotionSpecs.FAST_MS),
                     initialOffsetY = { -it }
@@ -422,11 +538,12 @@ fun EShopWebViewHost(
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
                 FloatingGameCompanionHud(
-                    matchingFavorite = matchingFavorite,
+                    matchingGame = matchingGame,
                     selectedCurrency = selectedCurrency,
                     onOpenEditor = {
-                        onOpenFavoriteEditor(cleanCurrentTitle, uiState.currentUrl, matchingFavorite)
+                        onOpenCollectionEditor(cleanCurrentTitle, uiState.currentUrl, matchingGame, null)
                     },
+                    onOpenCalculator = { showCalculatorSheet = true },
                     onShare = { onSharePageClick(cleanCurrentTitle, uiState.currentUrl) }
                 )
             }
@@ -443,6 +560,46 @@ fun EShopWebViewHost(
                 )
             }
         }
+    }
+
+    if (showToolsSheet) {
+        EShopQuickToolsSheet(
+            uiState = uiState,
+            selectedCurrency = selectedCurrency,
+            plannedCollectionGames = plannedCollectionGames,
+            blockedTrackerCount = blockedTrackerCount,
+            onDismiss = { showToolsSheet = false },
+            onOpenInCustomTab = {
+                controller.openCurrentInCustomTab(toolbarColorArgb, isDarkTheme)
+            },
+            onOpenFindInPage = {
+                searchExpanded = false
+                findExpanded = true
+                controller.showHeader()
+            },
+            onOpenCalculator = { showCalculatorSheet = true },
+            onToggleDesktopMode = { controller.toggleDesktopMode() },
+            onSelectTextZoom = { zoom -> controller.setTextZoomPercent(zoom) },
+            onOpenCollectionGameUrl = { url -> controller.openUrl(url, selectedCurrency) }
+        )
+    }
+
+    if (showCalculatorSheet) {
+        EShopDealCalculatorSheet(
+            selectedCurrency = selectedCurrency,
+            monthlyGameBudget = monthlyGameBudget,
+            currentPageTitle = cleanCurrentTitle,
+            isOnGameDetail = uiState.pageContext == EShopPageContext.GAME_DETAIL,
+            onDismiss = { showCalculatorSheet = false },
+            onSaveCalculatedPriceToCollection = { calculatedPrice ->
+                onOpenCollectionEditor(
+                    cleanCurrentTitle,
+                    uiState.currentUrl,
+                    matchingGame,
+                    calculatedPrice
+                )
+            }
+        )
     }
 }
 
@@ -516,7 +673,11 @@ private fun EShopIntegratedHeader(
     cleanTitle: String,
     selectedCurrency: SupportedCurrency,
     searchExpanded: Boolean,
+    findExpanded: Boolean,
     onSearchExpandedChange: (Boolean) -> Unit,
+    onFindExpandedChange: (Boolean) -> Unit,
+    onFindQueryChange: (String) -> Unit,
+    onFindNext: (Boolean) -> Unit,
     onBack: () -> Unit,
     onForward: () -> Unit,
     onReload: () -> Unit,
@@ -524,6 +685,10 @@ private fun EShopIntegratedHeader(
     onSelectSection: (EShopSection) -> Unit,
     onSearchSubmit: (String) -> Unit,
     onCurrencyClick: () -> Unit,
+    onOpenTools: () -> Unit,
+    onOpenCalculator: () -> Unit,
+    onToggleDesktopMode: () -> Unit,
+    onOpenInCustomTab: () -> Unit,
     onSaveCurrentPage: () -> Unit,
     onSharePage: () -> Unit,
     onCopyLink: () -> Unit,
@@ -532,7 +697,14 @@ private fun EShopIntegratedHeader(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var searchText by rememberSaveable { mutableStateOf("") }
+    var findText by rememberSaveable { mutableStateOf("") }
     val keyboardController = LocalSoftwareKeyboardController.current
+
+    val headerMode = when {
+        findExpanded -> 2
+        searchExpanded -> 1
+        else -> 0
+    }
 
     val contextLabel = when {
         uiState.isSecurityVerification -> stringResource(R.string.webview_security_verification)
@@ -571,7 +743,7 @@ private fun EShopIntegratedHeader(
     ) {
         Column {
             AnimatedContent(
-                targetState = searchExpanded,
+                targetState = headerMode,
                 transitionSpec = {
                     (fadeIn(AppMotionSpecs.standardTween(AppMotionSpecs.FAST_MS)) +
                         scaleIn(initialScale = 0.97f, animationSpec = AppMotionSpecs.standardTween(AppMotionSpecs.FAST_MS)))
@@ -579,246 +751,389 @@ private fun EShopIntegratedHeader(
                             fadeOut(AppMotionSpecs.standardTween(130))
                         )
                 },
-                label = "headerSearchMode"
-            ) { isSearchMode ->
-                if (isSearchMode) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = searchText,
-                            onValueChange = { searchText = it },
-                            placeholder = { Text(stringResource(R.string.home_search_placeholder)) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary
-                                )
-                            },
-                            trailingIcon = {
-                                IconButton(
-                                    onClick = {
-                                        searchText = ""
-                                        onSearchExpandedChange(false)
-                                        keyboardController?.hide()
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = stringResource(R.string.action_cancel)
-                                    )
-                                }
-                            },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(
-                                onSearch = {
-                                    if (searchText.isNotBlank()) {
-                                        onSearchSubmit(searchText)
-                                        onSearchExpandedChange(false)
-                                        keyboardController?.hide()
-                                    }
-                                }
-                            ),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("webview_inline_search_input")
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                    IconButton(
-                        onClick = onBack,
-                        enabled = uiState.canGoBack,
-                        modifier = Modifier.testTag("webview_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.webview_back_desc)
-                        )
-                    }
-
-                    // Live Context Pill showing current page title + live status dot
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onSearchExpandedChange(true) }
-                            .testTag("webview_context_bar")
-                    ) {
+                label = "headerBarMode"
+            ) { mode ->
+                when (mode) {
+                    1 -> {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
+                            OutlinedTextField(
+                                value = searchText,
+                                onValueChange = { searchText = it },
+                                placeholder = { Text(stringResource(R.string.discover_search_placeholder)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary
+                                    )
+                                },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = {
+                                            searchText = ""
+                                            onSearchExpandedChange(false)
+                                            keyboardController?.hide()
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = stringResource(R.string.action_cancel)
+                                        )
+                                    }
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        if (searchText.isNotBlank()) {
+                                            onSearchSubmit(searchText)
+                                            onSearchExpandedChange(false)
+                                            keyboardController?.hide()
+                                        }
+                                    }
+                                ),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                                ),
                                 modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(statusDotColor)
+                                    .weight(1f)
+                                    .testTag("webview_inline_search_input")
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = displayedTitle,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = contextLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer,
+                        }
+                    }
+
+                    2 -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = findText,
+                                onValueChange = { updated ->
+                                    findText = updated
+                                    onFindQueryChange(updated)
+                                },
+                                placeholder = { Text(stringResource(R.string.webview_find_placeholder)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FindInPage,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (findText.isNotBlank()) {
+                                        Text(
+                                            text = "${uiState.findActiveMatchIndex}/${uiState.findTotalMatches}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.padding(end = 8.dp)
+                                        )
+                                    }
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        onFindNext(true)
+                                        keyboardController?.hide()
+                                    }
+                                ),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                                ),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(onClick = onCurrencyClick)
-                                    .testTag("webview_currency_chip")
+                                    .weight(1f)
+                                    .testTag("webview_find_in_page_input")
+                            )
+                            IconButton(
+                                onClick = { onFindNext(false) },
+                                enabled = uiState.findTotalMatches > 0,
+                                modifier = Modifier.testTag("webview_find_prev_button")
                             ) {
-                                Text(
-                                    text = "${selectedCurrency.code} ${selectedCurrency.symbol}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                                    contentDescription = stringResource(R.string.webview_find_prev_desc)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onFindNext(true) },
+                                enabled = uiState.findTotalMatches > 0,
+                                modifier = Modifier.testTag("webview_find_next_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = stringResource(R.string.webview_find_next_desc)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    findText = ""
+                                    onFindExpandedChange(false)
+                                    keyboardController?.hide()
+                                },
+                                modifier = Modifier.testTag("webview_find_close_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.action_cancel)
                                 )
                             }
                         }
                     }
 
-                    IconButton(
-                        onClick = { onSearchExpandedChange(true) },
-                        modifier = Modifier.testTag("webview_search_toggle_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = stringResource(R.string.webview_search_toggle_desc)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = onReload,
-                        modifier = Modifier.testTag("webview_reload_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = stringResource(R.string.webview_reload_desc)
-                        )
-                    }
-
-                    Box {
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            modifier = Modifier.testTag("webview_more_button")
+                    else -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = stringResource(R.string.webview_more_options_desc)
-                            )
-                        }
+                            IconButton(
+                                onClick = onBack,
+                                enabled = uiState.canGoBack,
+                                modifier = Modifier.testTag("webview_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = stringResource(R.string.webview_back_desc)
+                                )
+                            }
 
-                        DropdownMenu(
-                            expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false }
-                        ) {
-                            if (uiState.canGoForward) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.webview_forward_desc)) },
-                                    leadingIcon = {
-                                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null)
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onForward()
+                            // Live Context Pill showing current page title + live status dot
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { onSearchExpandedChange(true) }
+                                    .testTag("webview_context_bar")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(statusDotColor)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = displayedTitle,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (uiState.isDesktopMode) "$contextLabel · Masaüstü" else contextLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(onClick = onCurrencyClick)
+                                            .testTag("webview_currency_chip")
+                                    ) {
+                                        Text(
+                                            text = "${selectedCurrency.code} ${selectedCurrency.symbol}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            IconButton(
+                                onClick = onOpenTools,
+                                modifier = Modifier.testTag("webview_tools_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = stringResource(R.string.webview_tools_button_desc),
+                                    tint = if (uiState.isDesktopMode || uiState.textZoomPercent != 100) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
                                     }
                                 )
                             }
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.webview_scroll_top_desc)) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = null)
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onScrollToTop()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.webview_save_favorite_desc)) },
-                                leadingIcon = {
+
+                            IconButton(
+                                onClick = onReload,
+                                modifier = Modifier.testTag("webview_reload_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = stringResource(R.string.webview_reload_desc)
+                                )
+                            }
+
+                            Box {
+                                IconButton(
+                                    onClick = { menuExpanded = true },
+                                    modifier = Modifier.testTag("webview_more_button")
+                                ) {
                                     Icon(
-                                        Icons.Rounded.BookmarkAdd,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = stringResource(R.string.webview_more_options_desc)
                                     )
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onSaveCurrentPage()
                                 }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.webview_share_page)) },
-                                leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onSharePage()
+
+                                DropdownMenu(
+                                    expanded = menuExpanded,
+                                    onDismissRequest = { menuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.eshop_tools_custom_tab_title)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Rounded.OpenInBrowser,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onOpenInCustomTab()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.eshop_tools_find_in_page)) },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.FindInPage, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onFindExpandedChange(true)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.eshop_tools_calculator)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Rounded.Calculate,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.tertiary
+                                            )
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onOpenCalculator()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.eshop_tools_desktop_mode)) },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.DesktopWindows, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onToggleDesktopMode()
+                                        }
+                                    )
+                                    HorizontalDivider()
+                                    if (uiState.canGoForward) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.webview_forward_desc)) },
+                                            leadingIcon = {
+                                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null)
+                                            },
+                                            onClick = {
+                                                menuExpanded = false
+                                                onForward()
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.webview_scroll_top_desc)) },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onScrollToTop()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.webview_save_collection_desc)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Rounded.BookmarkAdd,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onSaveCurrentPage()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.webview_share_page)) },
+                                        leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onSharePage()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.webview_copy_link)) },
+                                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onCopyLink()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.webview_open_external_desc)) },
+                                        leadingIcon = {
+                                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onOpenExternal()
+                                        }
+                                    )
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.webview_clear_cache)) },
+                                        leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onClearCache()
+                                        }
+                                    )
                                 }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.webview_copy_link)) },
-                                leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onCopyLink()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.webview_open_external_desc)) },
-                                leadingIcon = {
-                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null)
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onOpenExternal()
-                                }
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.webview_clear_cache)) },
-                                leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onClearCache()
-                                }
-                            )
+                            }
                         }
                     }
                 }
-            }
             }
 
             // Synchronized Live Site Section Switcher (memoized list + stable keys)
@@ -871,7 +1186,10 @@ private fun SectionTabPill(
 
     val pillShape = RoundedCornerShape(999.dp)
     val selectedBrush = Brush.horizontalGradient(
-        colors = listOf(MaterialTheme.colorScheme.primary, NeonMagenta)
+        colors = listOf(
+            MaterialTheme.colorScheme.primary,
+            EShopRadarThemeTokens.accents.primaryGradientEnd
+        )
     )
 
     Surface(
@@ -972,14 +1290,15 @@ private fun OfflineCacheBanner(
 
 @Composable
 private fun FloatingGameCompanionHud(
-    matchingFavorite: FavoriteGame?,
+    matchingGame: CollectionGame?,
     selectedCurrency: SupportedCurrency,
     onOpenEditor: () -> Unit,
+    onOpenCalculator: () -> Unit,
     onShare: () -> Unit
 ) {
-    val isFavorited = matchingFavorite != null
-    val hasSavedTelemetry = matchingFavorite != null &&
-        (matchingFavorite.targetPrice != null || matchingFavorite.lastKnownPrice != null)
+    val isInCollection = matchingGame != null
+    val hasSavedDetails = matchingGame != null &&
+        (matchingGame.notedPrice != null || matchingGame.targetBudget != null || !matchingGame.storeRegion.isNullOrBlank())
 
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -987,7 +1306,7 @@ private fun FloatingGameCompanionHud(
         border = BorderStroke(
             width = 1.5.dp,
             brush = Brush.horizontalGradient(
-                colors = if (isFavorited) {
+                colors = if (isInCollection) {
                     listOf(
                         MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f),
                         MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
@@ -995,7 +1314,7 @@ private fun FloatingGameCompanionHud(
                 } else {
                     listOf(
                         MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                        NeonMagenta.copy(alpha = 0.75f)
+                        EShopRadarThemeTokens.accents.primaryGradientEnd.copy(alpha = 0.78f)
                     )
                 }
             )
@@ -1011,41 +1330,48 @@ private fun FloatingGameCompanionHud(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (hasSavedTelemetry && matchingFavorite != null) {
+            if (hasSavedDetails && matchingGame != null) {
+                val cur = matchingGame.currencyCode.ifBlank { selectedCurrency.code }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    matchingFavorite.lastKnownPrice?.let { live ->
-                        val cur = matchingFavorite.lastCheckedCurrency ?: selectedCurrency.code
+                    matchingGame.notedPrice?.let { price ->
                         StatusPill(
                             label = stringResource(
-                                R.string.favorites_live_price_chip,
-                                FavoritesRepository.formatTargetPrice(live),
+                                R.string.collection_noted_price_chip,
+                                GameCollectionRepository.formatAmount(price),
                                 cur
                             ),
                             containerColor = MaterialTheme.colorScheme.secondaryContainer,
                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
-                    matchingFavorite.targetPrice?.let { target ->
+                    matchingGame.targetBudget?.let { budget ->
                         StatusPill(
                             label = stringResource(
-                                R.string.favorites_target_price_chip,
-                                FavoritesRepository.formatTargetPrice(target),
-                                selectedCurrency.code
+                                R.string.collection_target_budget_chip,
+                                GameCollectionRepository.formatAmount(budget),
+                                cur
                             ),
-                            containerColor = if (matchingFavorite.isTargetReached) {
+                            containerColor = if (matchingGame.isWithinBudget) {
                                 MaterialTheme.colorScheme.secondary
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerHighest
                             },
-                            contentColor = if (matchingFavorite.isTargetReached) {
+                            contentColor = if (matchingGame.isWithinBudget) {
                                 MaterialTheme.colorScheme.onSecondary
                             } else {
                                 MaterialTheme.colorScheme.onSurface
                             }
+                        )
+                    }
+                    matchingGame.storeRegion?.takeIf { it.isNotBlank() }?.let { region ->
+                        StatusPill(
+                            label = region,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = MaterialTheme.colorScheme.secondary
                         )
                     }
                 }
@@ -1056,17 +1382,16 @@ private fun FloatingGameCompanionHud(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Single clean primary CTA: "Favorilere Ekle" (or "Favorilerde · Düzenle")
                 Button(
                     onClick = onOpenEditor,
                     shape = RoundedCornerShape(15.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isFavorited) {
+                        containerColor = if (isInCollection) {
                             MaterialTheme.colorScheme.secondary
                         } else {
                             MaterialTheme.colorScheme.primary
                         },
-                        contentColor = if (isFavorited) {
+                        contentColor = if (isInCollection) {
                             MaterialTheme.colorScheme.onSecondary
                         } else {
                             MaterialTheme.colorScheme.onPrimary
@@ -1075,22 +1400,37 @@ private fun FloatingGameCompanionHud(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("webview_hud_add_favorite_button")
+                        .testTag("webview_hud_add_collection_button")
                 ) {
                     Icon(
-                        imageVector = if (isFavorited) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkAdd,
+                        imageVector = matchingGame?.status?.icon() ?: Icons.Rounded.BookmarkAdd,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = stringResource(
-                            if (isFavorited) R.string.webview_hud_edit_saved
-                            else R.string.webview_hud_add_to_favorites
-                        ),
+                        text = if (matchingGame != null) {
+                            stringResource(
+                                R.string.webview_hud_in_collection_edit,
+                                stringResource(matchingGame.status.labelRes())
+                            )
+                        } else {
+                            stringResource(R.string.webview_hud_add_to_collection)
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                IconButton(
+                    onClick = onOpenCalculator,
+                    modifier = Modifier.testTag("webview_hud_calculator_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Calculate,
+                        contentDescription = stringResource(R.string.webview_hud_calculator_desc),
+                        tint = MaterialTheme.colorScheme.tertiary
                     )
                 }
 

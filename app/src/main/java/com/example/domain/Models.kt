@@ -15,6 +15,21 @@ enum class ThemeMode(val storageKey: String) {
 }
 
 /**
+ * Curated high-contrast color palettes for eShop Radar.
+ */
+enum class AppColorPalette(val storageKey: String) {
+    CONSOLE_EMBER("console_ember"),
+    CYBER_EMERALD("cyber_emerald"),
+    MIDNIGHT_SAPPHIRE("midnight_sapphire"),
+    SOLAR_GOLD("solar_gold");
+
+    companion object {
+        fun fromKey(key: String?): AppColorPalette =
+            entries.firstOrNull { it.storageKey == key } ?: CONSOLE_EMBER
+    }
+}
+
+/**
  * Supported eShop-Prices currency codes with Turkish display names. TRY is the initial default.
  */
 enum class SupportedCurrency(
@@ -71,143 +86,125 @@ enum class EShopPageContext {
 }
 
 /**
- * Local user-chosen category tags for organizing favorite games.
+ * Clean 4-stage lifecycle pipeline for the Game Collection & Budget Planner system.
  */
-enum class FavoriteCategory(val storageKey: String) {
-    WISHLIST("WISHLIST"),
-    WAITING_SALE("WAITING_SALE"),
-    PRIORITY("PRIORITY"),
-    BACKLOG("BACKLOG");
+enum class GameCollectionStatus(val storageKey: String) {
+    TO_BUY("TO_BUY"),
+    WAITING_DEAL("WAITING_DEAL"),
+    PLAYING("PLAYING"),
+    COMPLETED("COMPLETED");
+
+    fun nextStatus(): GameCollectionStatus = when (this) {
+        WAITING_DEAL -> TO_BUY
+        TO_BUY -> PLAYING
+        PLAYING -> COMPLETED
+        COMPLETED -> TO_BUY
+    }
 
     companion object {
-        fun fromKey(key: String?): FavoriteCategory =
-            entries.firstOrNull { it.storageKey.equals(key, ignoreCase = true) } ?: WISHLIST
+        fun fromKey(key: String?): GameCollectionStatus =
+            entries.firstOrNull { it.storageKey.equals(key, ignoreCase = true) } ?: TO_BUY
     }
 }
 
 /**
- * Sort orders available on the Watchlist section.
+ * Sort orders available on the Game Collection screen.
  */
-enum class FavoriteSortOrder {
-    NEWEST,
+enum class CollectionSortOrder {
+    RECENTLY_UPDATED,
     TITLE_AZ,
-    TARGET_PRICE,
-    CURRENT_PRICE_ASC,
-    BIGGEST_DROP
+    PRICE_LOW_TO_HIGH,
+    BUDGET_LOW_TO_HIGH,
+    RATING_HIGH_TO_LOW
 }
 
 /**
- * Live background price monitoring status for a saved favorite game.
+ * Domain model for a game managed in the local Game Collection & Budget Planner.
  */
-enum class PriceTrackingStatus(val storageKey: String) {
-    PENDING("PENDING"),
-    TRACKED("TRACKED"),
-    NO_URL("NO_URL"),
-    UNAVAILABLE("UNAVAILABLE");
-
-    companion object {
-        fun fromKey(key: String?): PriceTrackingStatus =
-            entries.firstOrNull { it.storageKey.equals(key, ignoreCase = true) } ?: PENDING
-    }
-}
-
-/**
- * Direction/type of a recorded price notification event.
- */
-enum class PriceChangeType(val storageKey: String) {
-    PRICE_DROP("PRICE_DROP"),
-    PRICE_RISE("PRICE_RISE"),
-    TARGET_HIT("TARGET_HIT"),
-    INFO("INFO");
-
-    companion object {
-        fun fromKey(key: String?): PriceChangeType =
-            entries.firstOrNull { it.storageKey.equals(key, ignoreCase = true) } ?: INFO
-    }
-}
-
-/**
- * Battery-friendly WorkManager periodic sync cadence with Doze-friendly flex windows.
- */
-enum class PriceSyncInterval(
-    val hours: Long,
-    val flexMinutes: Long,
-    val cooldownMs: Long
-) {
-    EVERY_3_HOURS(hours = 3L, flexMinutes = 45L, cooldownMs = 90L * 60_000L),
-    EVERY_6_HOURS(hours = 6L, flexMinutes = 90L, cooldownMs = 3L * 3_600_000L),
-    EVERY_12_HOURS(hours = 12L, flexMinutes = 120L, cooldownMs = 6L * 3_600_000L),
-    EVERY_24_HOURS(hours = 24L, flexMinutes = 180L, cooldownMs = 12L * 3_600_000L);
-
-    companion object {
-        fun fromHours(hours: Int?): PriceSyncInterval =
-            entries.firstOrNull { it.hours.toInt() == hours } ?: EVERY_6_HOURS
-    }
-}
-
-/**
- * Domain representation of a locally saved favorite game with live price tracking telemetry.
- */
-data class FavoriteGame(
+data class CollectionGame(
     val id: Long = 0L,
     val title: String,
     val url: String? = null,
-    val notes: String? = null,
     val gameSlug: String? = null,
-    val addedAt: Long = System.currentTimeMillis(),
-    val lastCheckedAt: Long? = null,
-    val targetPrice: Double? = null,
+    val status: GameCollectionStatus = GameCollectionStatus.TO_BUY,
+    val notedPrice: Double? = null,
+    val targetBudget: Double? = null,
+    val currencyCode: String = SupportedCurrency.TRY.code,
+    val storeRegion: String? = null,
+    val rating: Int? = null,
+    val notes: String? = null,
     val isPinned: Boolean = false,
-    val category: FavoriteCategory = FavoriteCategory.WISHLIST,
-    val lastKnownPrice: Double? = null,
-    val previousPrice: Double? = null,
-    val lastCheckedCurrency: String? = null,
-    val lastEtag: String? = null,
-    val lastModifiedHeader: String? = null,
-    val trackingStatus: PriceTrackingStatus = PriceTrackingStatus.PENDING
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
 ) {
-    val isTrackable: Boolean
-        get() = !gameSlug.isNullOrBlank() && UrlSafetyValidator.isEShopGameDetailUrl(url)
+    val isPlannedPurchase: Boolean
+        get() = status == GameCollectionStatus.TO_BUY || status == GameCollectionStatus.WAITING_DEAL
 
-    val isTargetReached: Boolean
-        get() = lastKnownPrice != null && targetPrice != null && lastKnownPrice <= targetPrice
+    val isWithinBudget: Boolean
+        get() = notedPrice != null && targetBudget != null && notedPrice <= targetBudget
 
-    val priceDropPercent: Double?
-        get() {
-            val current = lastKnownPrice ?: return null
-            val prev = previousPrice ?: return null
-            if (prev <= 0.0 || current >= prev) return null
-            return ((prev - current) / prev) * 100.0
-        }
+    val effectivePlannedCost: Double?
+        get() = notedPrice ?: targetBudget
+
+    val hasEShopLink: Boolean
+        get() = !url.isNullOrBlank()
 }
 
 /**
- * A single real timestamped price observation recorded by the background or manual price engine.
+ * Aggregated metrics for the Collection overview dashboard and Discover quick summary.
  */
-data class PriceHistoryPoint(
-    val id: Long = 0L,
-    val gameId: Long,
-    val price: Double,
-    val currencyCode: String,
-    val recordedAt: Long
-)
+data class CollectionSummary(
+    val totalCount: Int = 0,
+    val toBuyCount: Int = 0,
+    val waitingDealCount: Int = 0,
+    val playingCount: Int = 0,
+    val completedCount: Int = 0,
+    val plannedSpendTotal: Double = 0.0,
+    val plannedItemsWithCostCount: Int = 0,
+    val withinBudgetCount: Int = 0
+) {
+    companion object {
+        fun fromGames(games: List<CollectionGame>): CollectionSummary {
+            var toBuy = 0
+            var waitingDeal = 0
+            var playing = 0
+            var completed = 0
+            var plannedSpend = 0.0
+            var plannedCostCount = 0
+            var withinBudget = 0
 
-/**
- * Domain representation of a locally stored price change notification record.
- */
-data class NotificationEntry(
-    val id: Long = 0L,
-    val title: String,
-    val message: String,
-    val relatedUrl: String? = null,
-    val createdAt: Long = System.currentTimeMillis(),
-    val isRead: Boolean = false,
-    val changeType: PriceChangeType = PriceChangeType.INFO,
-    val gameTitle: String? = null,
-    val oldPrice: Double? = null,
-    val newPrice: Double? = null,
-    val currencyCode: String? = null
-)
+            for (game in games) {
+                when (game.status) {
+                    GameCollectionStatus.TO_BUY -> toBuy++
+                    GameCollectionStatus.WAITING_DEAL -> waitingDeal++
+                    GameCollectionStatus.PLAYING -> playing++
+                    GameCollectionStatus.COMPLETED -> completed++
+                }
+                if (game.isPlannedPurchase) {
+                    val cost = game.effectivePlannedCost
+                    if (cost != null && cost > 0.0) {
+                        plannedSpend += cost
+                        plannedCostCount++
+                    }
+                    if (game.isWithinBudget) {
+                        withinBudget++
+                    }
+                }
+            }
+
+            return CollectionSummary(
+                totalCount = games.size,
+                toBuyCount = toBuy,
+                waitingDealCount = waitingDeal,
+                playingCount = playing,
+                completedCount = completed,
+                plannedSpendTotal = plannedSpend,
+                plannedItemsWithCostCount = plannedCostCount,
+                withinBudgetCount = withinBudget
+            )
+        }
+    }
+}
 
 /**
  * Domain representation of a game page visited by the user inside the live eShop WebView.
@@ -223,20 +220,13 @@ data class RecentlyViewedItem(
  */
 data class AppPreferences(
     val themeMode: ThemeMode = ThemeMode.DARK,
+    val colorPalette: AppColorPalette = AppColorPalette.CONSOLE_EMBER,
     val currency: SupportedCurrency = SupportedCurrency.TRY,
-    val priceAlertsEnabled: Boolean = true,
-    val notifyOnPriceDrop: Boolean = true,
-    val notifyOnPriceRise: Boolean = true,
-    val syncInterval: PriceSyncInterval = PriceSyncInterval.EVERY_6_HOURS,
-    val wifiOnlySync: Boolean = false,
-    val batterySaverSmartDefer: Boolean = true,
-    val weeklyDigestEnabled: Boolean = false,
-    val vibrationEnabled: Boolean = true,
-    val lastBackgroundSyncAt: Long? = null,
-    val lastSyncSummary: String? = null,
+    val monthlyGameBudget: Double? = null,
     val recentSearches: List<String> = emptyList(),
     val adTrackerBlockerEnabled: Boolean = true,
-    val webviewPreloadEnabled: Boolean = true
+    val webviewPreloadEnabled: Boolean = true,
+    val preferCustomTabsForEShop: Boolean = false
 )
 
 /**

@@ -10,6 +10,5 @@ class EShopRadarApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        container.priceCheckScheduler.ensureNotificationChannel()
     }
 }

@@ -2,10 +2,6 @@ package com.example.data
 
 import android.content.Context
 import com.example.database.EShopRadarDatabase
-import com.example.notifications.HttpEShopPriceFetcher
-import com.example.notifications.PriceCheckScheduler
-import com.example.notifications.PriceFetcher
-import com.example.notifications.PriceMonitorEngine
 import com.example.settings.UserPreferencesRepository
 
 /**
@@ -18,16 +14,8 @@ class AppContainer(context: Context) {
         EShopRadarDatabase.getInstance(appContext)
     }
 
-    val favoritesRepository: FavoritesRepository by lazy {
-        FavoritesRepository(database.favoriteGameDao())
-    }
-
-    val priceHistoryRepository: PriceHistoryRepository by lazy {
-        PriceHistoryRepository(database.priceHistoryDao())
-    }
-
-    val notificationsRepository: NotificationsRepository by lazy {
-        NotificationsRepository(database.notificationHistoryDao())
+    val gameCollectionRepository: GameCollectionRepository by lazy {
+        GameCollectionRepository(database.collectionGameDao())
     }
 
     val recentlyViewedRepository: RecentlyViewedRepository by lazy {
@@ -36,22 +24,5 @@ class AppContainer(context: Context) {
 
     val userPreferencesRepository: UserPreferencesRepository by lazy {
         UserPreferencesRepository(appContext)
-    }
-
-    val priceFetcher: PriceFetcher by lazy {
-        HttpEShopPriceFetcher()
-    }
-
-    val priceMonitorEngine: PriceMonitorEngine by lazy {
-        PriceMonitorEngine(
-            favoriteGameDao = database.favoriteGameDao(),
-            notificationHistoryDao = database.notificationHistoryDao(),
-            priceFetcher = priceFetcher,
-            priceHistoryDao = database.priceHistoryDao()
-        )
-    }
-
-    val priceCheckScheduler: PriceCheckScheduler by lazy {
-        PriceCheckScheduler(appContext)
     }
 }

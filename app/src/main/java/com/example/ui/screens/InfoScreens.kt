@@ -115,15 +115,15 @@ fun AboutScreen(
 
                 item {
                     InfoSectionCard(
-                        heading = "WebView Odaklı Yardımcı Uygulama",
-                        body = "eShop Radar, canlı eShop-Prices web sitesi (https://eshop-prices.com) üzerine inşa edilmiş yerel bir Android yardımcı uygulamasıdır. Mağaza gezinme deneyimi, sitenin özgün tasarımını değiştirmeden veya veri kazıma yapmadan güçlendirilmiş Android WebView içinde çalışır."
+                        heading = "Canlı eShop-Prices Deneyimi",
+                        body = "eShop Radar, canlı eShop-Prices web sitesini (https://eshop-prices.com) optimize edilmiş Android WebView üzerinde sunar. Sitenin özgün yapısını bozmadan hızlı arama, para birimi seçimi, çevrimdışı sayfa önbelleği ve geniş ekran okuma deneyimi sağlar."
                     )
                 }
 
                 item {
                     InfoSectionCard(
-                        heading = "Yerel Android Özellikleri",
-                        body = "Room Veritabanı ile hedef bütçeli ve kategorili favori listesi oluşturun, önemli oyunları sabitleyin, eShop-Prices üzerinde hızlı arama ve kategori geçişi yapın, Jetpack DataStore ile tema ve para biriminizi özelleştirin ve WorkManager bildirim tercihlerinizi yönetin."
+                        heading = "Oyun Koleksiyonu ve Bütçe Planlayıcı",
+                        body = "Room Veritabanı üzerine kurulu Koleksiyon sistemiyle oyunlarınızı Alınacak, İndirim Bekliyor, Oynanıyor ve Tamamlandı aşamalarına ayırın; mağaza bölgesi, görülen fiyat, hedef bütçe, puan ve kişisel notlarınızla tamamen cihazınızda yönetin."
                     )
                 }
 
@@ -182,7 +182,7 @@ fun PrivacyScreen(
                 item {
                     InfoSectionCard(
                         heading = "Cihaz İçi Yerel Depolama",
-                        body = "Kayıtlı favorileriniz, hedef bütçe notlarınız, son görüntülenen oyun bağlantıları, bildirim geçmişiniz ve uygulama tercihleriniz Android Room ve Jetpack DataStore kullanılarak yalnızca cihazınızda saklanır. Kişisel listeleriniz harici bir sunucuya yüklenmez."
+                        body = "Oyun koleksiyonunuz, bütçe limitiniz, kişisel notlarınız, son görüntülenen oyun bağlantıları ve uygulama tercihleriniz Android Room ve Jetpack DataStore kullanılarak yalnızca cihazınızda saklanır. Kişisel verileriniz harici bir sunucuya gönderilmez."
                     )
                 }
 
@@ -203,7 +203,7 @@ fun PrivacyScreen(
                 item {
                     InfoSectionCard(
                         heading = "İzinler",
-                        body = "eShop-Prices'ı yüklemek için yalnızca standart ağ erişimi (INTERNET ve ACCESS_NETWORK_STATE) kullanılır. Android 13 ve üzeri sürümlerde bildirim izni isteğe bağlıdır ve yalnızca fiyat uyarısı tercihlerini açtığınızda istenir."
+                        body = "Uygulama yalnızca canlı eShop-Prices sayfalarını yüklemek için standart ağ erişimi (INTERNET ve ACCESS_NETWORK_STATE) kullanır; konum, kamera, depolama veya bildirim izni talep etmez."
                     )
                 }
             }

@@ -2,10 +2,12 @@ package com.example.navigation
 
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Storefront
-import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -14,13 +16,16 @@ import kotlinx.serialization.Serializable
 
 /**
  * Type-safe Navigation Compose route keys for eShop Radar.
- * Streamlined 3-tab primary architecture: Ana Sayfa, eShop, Ayarlar.
+ * Clean 4-tab primary architecture: Keşfet, eShop, Koleksiyon, Ayarlar.
  */
 @Serializable
-data object HomeRoute
+data object DiscoverRoute
 
 @Serializable
 data object EShopRoute
+
+@Serializable
+data object CollectionRoute
 
 @Serializable
 data object SettingsRoute
@@ -38,12 +43,12 @@ enum class TopLevelDestination(
     val unselectedIcon: ImageVector,
     val testTag: String
 ) {
-    HOME(
-        route = HomeRoute,
-        labelRes = R.string.nav_home,
-        selectedIcon = Icons.Rounded.Home,
-        unselectedIcon = Icons.Outlined.Home,
-        testTag = "nav_tab_home"
+    DISCOVER(
+        route = DiscoverRoute,
+        labelRes = R.string.nav_discover,
+        selectedIcon = Icons.Rounded.Explore,
+        unselectedIcon = Icons.Outlined.Explore,
+        testTag = "nav_tab_discover"
     ),
     ESHOP(
         route = EShopRoute,
@@ -51,6 +56,13 @@ enum class TopLevelDestination(
         selectedIcon = Icons.Rounded.Storefront,
         unselectedIcon = Icons.Outlined.Storefront,
         testTag = "nav_tab_eshop"
+    ),
+    COLLECTION(
+        route = CollectionRoute,
+        labelRes = R.string.nav_collection,
+        selectedIcon = Icons.Rounded.Inventory2,
+        unselectedIcon = Icons.Outlined.Inventory2,
+        testTag = "nav_tab_collection"
     ),
     SETTINGS(
         route = SettingsRoute,

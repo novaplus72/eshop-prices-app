@@ -1,16 +1,11 @@
 package com.example.data
 
-import com.example.database.FavoriteGameDao
-import com.example.database.FavoriteGameEntity
-import com.example.database.NotificationHistoryDao
-import com.example.database.PriceHistoryDao
+import com.example.database.CollectionGameDao
+import com.example.database.CollectionGameEntity
 import com.example.database.RecentlyViewedDao
 import com.example.database.RecentlyViewedEntity
-import com.example.domain.FavoriteCategory
-import com.example.domain.FavoriteGame
-import com.example.domain.NotificationEntry
-import com.example.domain.PriceHistoryPoint
-import com.example.domain.PriceTrackingStatus
+import com.example.domain.CollectionGame
+import com.example.domain.GameCollectionStatus
 import com.example.domain.RecentlyViewedItem
 import com.example.domain.SupportedCurrency
 import com.example.domain.UrlSafetyValidator
@@ -19,30 +14,24 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-class FavoritesRepository(
-    private val favoriteGameDao: FavoriteGameDao
+class GameCollectionRepository(
+    private val collectionGameDao: CollectionGameDao
 ) {
-    val favorites: Flow<List<FavoriteGame>> =
-        favoriteGameDao.observeAllFavorites().map { entities ->
+    val games: Flow<List<CollectionGame>> =
+        collectionGameDao.observeAllGames().map { entities ->
             entities.map { it.toDomain() }
         }
 
-    val pinnedFavorites: Flow<List<FavoriteGame>> =
-        favoriteGameDao.observePinnedFavorites().map { entities ->
-            entities.map { it.toDomain() }
-        }
-
-    val favoritesCount: Flow<Int> = favoriteGameDao.observeFavoritesCount()
-
-    suspend fun hasTrackableFavorites(): Boolean =
-        favoriteGameDao.getAllFavoritesSnapshot().any { it.toDomain().isTrackable }
-
-    suspend fun addFavorite(
+    suspend fun addGame(
         title: String,
         rawUrl: String?,
-        rawNotes: String?,
-        targetPrice: Double? = null,
-        category: FavoriteCategory = FavoriteCategory.WISHLIST,
+        status: GameCollectionStatus = GameCollectionStatus.TO_BUY,
+        notedPrice: Double? = null,
+        targetBudget: Double? = null,
+        currencyCode: String = SupportedCurrency.TRY.code,
+        storeRegion: String? = null,
+        rating: Int? = null,
+        rawNotes: String? = null,
         isPinned: Boolean = false
     ): Long {
         val cleanTitle = title.trim().take(180)
@@ -52,36 +41,43 @@ class FavoritesRepository(
             "Geçersiz veya güvenli olmayan URL"
         }
         val cleanNotes = rawNotes?.trim()?.take(400)?.takeIf { it.isNotEmpty() }
-        val safeTargetPrice = targetPrice?.takeIf { it.isFinite() && it > 0.0 }
+        val cleanRegion = storeRegion?.trim()?.take(48)?.takeIf { it.isNotEmpty() }
+        val safeNotedPrice = notedPrice?.takeIf { it.isFinite() && it > 0.0 }
+        val safeTargetBudget = targetBudget?.takeIf { it.isFinite() && it > 0.0 }
+        val safeRating = rating?.takeIf { it in 1..5 }
         val slug = UrlSafetyValidator.extractEShopGameSlug(normalizedUrl)
-        val initialStatus = if (slug != null && UrlSafetyValidator.isEShopGameDetailUrl(normalizedUrl)) {
-            PriceTrackingStatus.PENDING
-        } else {
-            PriceTrackingStatus.NO_URL
-        }
+        val now = System.currentTimeMillis()
 
-        return favoriteGameDao.insertFavorite(
-            FavoriteGameEntity(
+        return collectionGameDao.insertGame(
+            CollectionGameEntity(
                 title = cleanTitle,
                 url = normalizedUrl,
-                notes = cleanNotes,
                 gameSlug = slug,
-                addedAt = System.currentTimeMillis(),
-                targetPrice = safeTargetPrice,
+                status = status.storageKey,
+                notedPrice = safeNotedPrice,
+                targetBudget = safeTargetBudget,
+                currencyCode = SupportedCurrency.fromCode(currencyCode).code,
+                storeRegion = cleanRegion,
+                rating = safeRating,
+                notes = cleanNotes,
                 isPinned = isPinned,
-                category = category.storageKey,
-                trackingStatus = initialStatus.storageKey
+                createdAt = now,
+                updatedAt = now
             )
         )
     }
 
-    suspend fun updateFavorite(
-        existing: FavoriteGame,
+    suspend fun updateGame(
+        existing: CollectionGame,
         title: String,
         rawUrl: String?,
-        rawNotes: String?,
-        targetPrice: Double?,
-        category: FavoriteCategory
+        status: GameCollectionStatus,
+        notedPrice: Double?,
+        targetBudget: Double?,
+        currencyCode: String,
+        storeRegion: String?,
+        rating: Int?,
+        rawNotes: String?
     ) {
         val cleanTitle = title.trim().take(180)
         require(cleanTitle.isNotEmpty()) { "Oyun adı boş olamaz" }
@@ -90,90 +86,96 @@ class FavoritesRepository(
             "Geçersiz veya güvenli olmayan URL"
         }
         val cleanNotes = rawNotes?.trim()?.take(400)?.takeIf { it.isNotEmpty() }
-        val safeTargetPrice = targetPrice?.takeIf { it.isFinite() && it > 0.0 }
+        val cleanRegion = storeRegion?.trim()?.take(48)?.takeIf { it.isNotEmpty() }
+        val safeNotedPrice = notedPrice?.takeIf { it.isFinite() && it > 0.0 }
+        val safeTargetBudget = targetBudget?.takeIf { it.isFinite() && it > 0.0 }
+        val safeRating = rating?.takeIf { it in 1..5 }
         val slug = UrlSafetyValidator.extractEShopGameSlug(normalizedUrl)
-        val urlChanged = normalizedUrl != existing.url
-        val updatedStatus = when {
-            slug == null || !UrlSafetyValidator.isEShopGameDetailUrl(normalizedUrl) -> PriceTrackingStatus.NO_URL
-            urlChanged -> PriceTrackingStatus.PENDING
-            else -> existing.trackingStatus
-        }
 
-        favoriteGameDao.updateFavorite(
-            FavoriteGameEntity.fromDomain(
+        collectionGameDao.updateGame(
+            CollectionGameEntity.fromDomain(
                 existing.copy(
                     title = cleanTitle,
                     url = normalizedUrl,
-                    notes = cleanNotes,
                     gameSlug = slug,
-                    targetPrice = safeTargetPrice,
-                    category = category,
-                    lastKnownPrice = if (urlChanged) null else existing.lastKnownPrice,
-                    previousPrice = if (urlChanged) null else existing.previousPrice,
-                    lastEtag = if (urlChanged) null else existing.lastEtag,
-                    lastModifiedHeader = if (urlChanged) null else existing.lastModifiedHeader,
-                    trackingStatus = updatedStatus
+                    status = status,
+                    notedPrice = safeNotedPrice,
+                    targetBudget = safeTargetBudget,
+                    currencyCode = SupportedCurrency.fromCode(currencyCode).code,
+                    storeRegion = cleanRegion,
+                    rating = safeRating,
+                    notes = cleanNotes,
+                    updatedAt = System.currentTimeMillis()
                 )
             )
         )
     }
 
-    suspend fun togglePinned(game: FavoriteGame) {
-        favoriteGameDao.setPinned(game.id, !game.isPinned)
+    suspend fun updateStatus(game: CollectionGame, newStatus: GameCollectionStatus) {
+        collectionGameDao.updateStatus(
+            id = game.id,
+            status = newStatus.storageKey,
+            updatedAt = System.currentTimeMillis()
+        )
     }
 
-    suspend fun restoreFavorite(game: FavoriteGame): Long {
-        return favoriteGameDao.insertFavorite(FavoriteGameEntity.fromDomain(game))
+    suspend fun togglePinned(game: CollectionGame) {
+        collectionGameDao.setPinned(
+            id = game.id,
+            pinned = !game.isPinned,
+            updatedAt = System.currentTimeMillis()
+        )
     }
 
-    suspend fun removeFavorite(id: Long) {
-        favoriteGameDao.deleteById(id)
+    suspend fun restoreGame(game: CollectionGame): Long {
+        return collectionGameDao.insertGame(CollectionGameEntity.fromDomain(game))
     }
 
-    /**
-     * Builds a portable JSON backup string of all saved favorites.
-     */
+    suspend fun removeGame(id: Long) {
+        collectionGameDao.deleteById(id)
+    }
+
     suspend fun buildJsonBackup(currency: SupportedCurrency): String {
-        val list = favoriteGameDao.getAllFavoritesSnapshot().map { it.toDomain() }
-        return WatchlistBackupManager.encodeBackup(favorites = list, currency = currency)
+        val list = collectionGameDao.getAllGamesSnapshot().map { it.toDomain() }
+        return CollectionBackupManager.encodeBackup(games = list, currency = currency)
     }
 
-    /**
-     * Imports favorites from a JSON backup while validating URLs and skipping duplicates
-     * (matched by eShop game slug or case-insensitive title).
-     */
-    suspend fun importFromJsonBackup(rawJson: String): Result<WatchlistImportSummary> {
-        val payload = WatchlistBackupManager.decodeBackup(rawJson).getOrElse { error ->
+    suspend fun importFromJsonBackup(rawJson: String): Result<CollectionImportSummary> {
+        val payload = CollectionBackupManager.decodeBackup(rawJson).getOrElse { error ->
             return Result.failure(error)
         }
-        val existing = favoriteGameDao.getAllFavoritesSnapshot().map { it.toDomain() }
-        val existingSlugs = existing.mapNotNull { it.gameSlug?.lowercase() }.toMutableSet()
-        val existingTitles = existing.map { it.title.trim().lowercase() }.toMutableSet()
+        val existing = collectionGameDao.getAllGamesSnapshot().map { it.toDomain() }
+        val existingSlugs = existing.mapNotNull { it.gameSlug?.lowercase(Locale.ROOT) }.toMutableSet()
+        val existingTitles = existing.map { it.title.trim().lowercase(Locale.ROOT) }.toMutableSet()
 
         var imported = 0
         var duplicates = 0
         var invalid = 0
 
         for (rawItem in payload.games) {
-            val clean = WatchlistBackupManager.sanitizeItem(rawItem)
+            val clean = CollectionBackupManager.sanitizeItem(rawItem)
             if (clean == null) {
                 invalid++
                 continue
             }
-            val slug = UrlSafetyValidator.extractEShopGameSlug(clean.url)?.lowercase()
-            val titleKey = clean.title.lowercase()
+            val slug = UrlSafetyValidator.extractEShopGameSlug(clean.url)?.lowercase(Locale.ROOT)
+            val titleKey = clean.title.lowercase(Locale.ROOT)
             val isDuplicate = (slug != null && slug in existingSlugs) || titleKey in existingTitles
             if (isDuplicate) {
                 duplicates++
                 continue
             }
 
-            addFavorite(
+            addGame(
                 title = clean.title,
                 rawUrl = clean.url,
+                status = GameCollectionStatus.fromKey(clean.status),
+                notedPrice = clean.notedPrice,
+                targetBudget = clean.targetBudget,
+                currencyCode = clean.currencyCode,
+                storeRegion = clean.storeRegion,
+                rating = clean.rating,
                 rawNotes = clean.notes,
-                targetPrice = clean.targetPrice,
-                category = FavoriteCategory.fromKey(clean.category),
                 isPinned = clean.isPinned
             )
             if (slug != null) existingSlugs += slug
@@ -182,7 +184,7 @@ class FavoritesRepository(
         }
 
         return Result.success(
-            WatchlistImportSummary(
+            CollectionImportSummary(
                 importedCount = imported,
                 skippedDuplicatesCount = duplicates,
                 skippedInvalidCount = invalid
@@ -190,25 +192,29 @@ class FavoritesRepository(
         )
     }
 
-    /**
-     * Builds a clean Turkish plain-text export summary of locally saved favorites for sharing.
-     */
     suspend fun buildShareableExportText(currency: SupportedCurrency): String? {
-        val list = favorites.first()
+        val list = games.first()
         if (list.isEmpty()) return null
         val sb = StringBuilder()
-        sb.appendLine("eShop Radar — Favori Oyunlarım (${list.size})")
+        sb.appendLine("eShop Radar — Oyun Koleksiyonum (${list.size})")
         sb.appendLine()
         list.forEachIndexed { index, game ->
-            val pinMark = if (game.isPinned) "★ " else ""
-            sb.append("${index + 1}. $pinMark${game.title}")
-            game.lastKnownPrice?.let { live ->
-                val cur = game.lastCheckedCurrency ?: currency.code
-                sb.append(" [Güncel: ${formatTargetPrice(live)} $cur]")
+            val statusLabel = when (game.status) {
+                GameCollectionStatus.TO_BUY -> "Alınacak"
+                GameCollectionStatus.WAITING_DEAL -> "İndirim Bekliyor"
+                GameCollectionStatus.PLAYING -> "Oynanıyor"
+                GameCollectionStatus.COMPLETED -> "Tamamlandı"
             }
-            game.targetPrice?.let { price ->
-                val formatted = formatTargetPrice(price)
-                sb.append(" (Hedef: $formatted ${currency.code})")
+            sb.append("${index + 1}. [${statusLabel}] ${game.title}")
+            val cur = game.currencyCode.ifBlank { currency.code }
+            game.notedPrice?.let { price ->
+                sb.append(" · Fiyat: ${formatAmount(price)} $cur")
+            }
+            game.targetBudget?.let { budget ->
+                sb.append(" (Bütçe: ${formatAmount(budget)} $cur)")
+            }
+            game.storeRegion?.let { region ->
+                sb.append(" · Bölge: $region")
             }
             sb.appendLine()
             if (!game.url.isNullOrBlank()) {
@@ -222,52 +228,15 @@ class FavoritesRepository(
     }
 
     companion object {
-        private val TR_LOCALE = Locale("tr", "TR")
+        private val TR_LOCALE = Locale.forLanguageTag("tr-TR")
 
-        fun formatTargetPrice(price: Double): String {
-            return if (price % 1.0 == 0.0) {
-                price.toLong().toString()
+        fun formatAmount(amount: Double): String {
+            return if (amount % 1.0 == 0.0) {
+                amount.toLong().toString()
             } else {
-                String.format(TR_LOCALE, "%.2f", price)
+                String.format(TR_LOCALE, "%.2f", amount)
             }
         }
-    }
-}
-
-class PriceHistoryRepository(
-    private val priceHistoryDao: PriceHistoryDao
-) {
-    val historyByGameId: Flow<Map<Long, List<PriceHistoryPoint>>> =
-        priceHistoryDao.observeAllHistory().map { entities ->
-            entities.map { it.toDomain() }.groupBy { it.gameId }
-        }
-
-    fun observeHistoryForGame(gameId: Long): Flow<List<PriceHistoryPoint>> =
-        priceHistoryDao.observeHistoryForGame(gameId).map { entities ->
-            entities.map { it.toDomain() }
-        }
-}
-
-class NotificationsRepository(
-    private val notificationHistoryDao: NotificationHistoryDao
-) {
-    val history: Flow<List<NotificationEntry>> =
-        notificationHistoryDao.observeHistory().map { entities ->
-            entities.map { it.toDomain() }
-        }
-
-    val unreadCount: Flow<Int> = notificationHistoryDao.observeUnreadCount()
-
-    suspend fun markAsRead(id: Long) {
-        notificationHistoryDao.markAsRead(id)
-    }
-
-    suspend fun markAllAsRead() {
-        notificationHistoryDao.markAllAsRead()
-    }
-
-    suspend fun clearHistory() {
-        notificationHistoryDao.clearAll()
     }
 }
 

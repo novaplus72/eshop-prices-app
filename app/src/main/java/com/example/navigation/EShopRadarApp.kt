@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +57,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -71,34 +72,38 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
 import com.example.data.AppContainer
-import com.example.data.FavoritesRepository
+import com.example.data.GameCollectionRepository
+import com.example.domain.CollectionGame
 import com.example.domain.EShopSection
-import com.example.domain.FavoriteCategory
-import com.example.domain.FavoriteGame
+import com.example.domain.GameCollectionStatus
 import com.example.domain.SupportedCurrency
-import com.example.notifications.NotificationsViewModel
+import com.example.domain.ThemeMode
+import com.example.domain.UrlSafetyValidator
 import com.example.settings.SettingsViewModel
-import com.example.ui.components.AddFavoriteDialog
 import com.example.ui.components.AppMotionSpecs
+import com.example.ui.components.CollectionGameDialog
 import com.example.ui.components.CurrencyPickerBottomSheet
 import com.example.ui.components.pressScaleEffect
 import com.example.ui.screens.AboutScreen
-import com.example.ui.screens.FavoritesViewModel
-import com.example.ui.screens.HomeScreen
-import com.example.ui.screens.HomeViewModel
+import com.example.ui.screens.CollectionScreen
+import com.example.ui.screens.CollectionViewModel
+import com.example.ui.screens.DiscoverScreen
+import com.example.ui.screens.DiscoverViewModel
 import com.example.ui.screens.PrivacyScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.EShopRadarTheme
-import com.example.ui.theme.NeonMagenta
+import com.example.ui.theme.EShopRadarThemeTokens
+import com.example.webview.EShopCustomTabLauncher
 import com.example.webview.EShopWebViewController
 import com.example.webview.EShopWebViewHost
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private data class PendingFavoriteEditor(
+private data class PendingCollectionEditor(
     val title: String,
     val url: String,
-    val existing: FavoriteGame? = null
+    val existing: CollectionGame? = null,
+    val prefilledPrice: Double? = null
 )
 
 @Composable
@@ -111,62 +116,32 @@ fun EShopRadarApp(
     val settingsViewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.Factory(
             userPreferencesRepository = appContainer.userPreferencesRepository,
-            priceCheckScheduler = appContainer.priceCheckScheduler,
             recentlyViewedRepository = appContainer.recentlyViewedRepository,
-            favoritesRepository = appContainer.favoritesRepository
+            gameCollectionRepository = appContainer.gameCollectionRepository
         )
     )
-    val homeViewModel: HomeViewModel = viewModel(
-        factory = HomeViewModel.Factory(
-            favoritesRepository = appContainer.favoritesRepository,
+    val discoverViewModel: DiscoverViewModel = viewModel(
+        factory = DiscoverViewModel.Factory(
+            gameCollectionRepository = appContainer.gameCollectionRepository,
             recentlyViewedRepository = appContainer.recentlyViewedRepository,
             userPreferencesRepository = appContainer.userPreferencesRepository
         )
     )
-    val favoritesViewModel: FavoritesViewModel = viewModel(
-        factory = FavoritesViewModel.Factory(
-            favoritesRepository = appContainer.favoritesRepository,
-            priceHistoryRepository = appContainer.priceHistoryRepository,
-            userPreferencesRepository = appContainer.userPreferencesRepository,
-            priceCheckScheduler = appContainer.priceCheckScheduler
-        )
-    )
-    val notificationsViewModel: NotificationsViewModel = viewModel(
-        factory = NotificationsViewModel.Factory(
-            notificationsRepository = appContainer.notificationsRepository,
-            favoritesRepository = appContainer.favoritesRepository,
-            userPreferencesRepository = appContainer.userPreferencesRepository,
-            priceMonitorEngine = appContainer.priceMonitorEngine,
-            priceCheckScheduler = appContainer.priceCheckScheduler
+    val collectionViewModel: CollectionViewModel = viewModel(
+        factory = CollectionViewModel.Factory(
+            gameCollectionRepository = appContainer.gameCollectionRepository,
+            userPreferencesRepository = appContainer.userPreferencesRepository
         )
     )
 
     val preferences by settingsViewModel.preferences.collectAsStateWithLifecycle()
-    val favoritesState by favoritesViewModel.uiState.collectAsStateWithLifecycle()
-    val notificationsState by notificationsViewModel.uiState.collectAsStateWithLifecycle()
+    val collectionState by collectionViewModel.uiState.collectAsStateWithLifecycle()
     val cachedOfflineSlugs by webViewController.cachedSlugsFlow.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    // Keep battery-friendly WorkManager schedule cleanly synchronized with trackable favorites & settings
-    val hasTrackableFavorites = remember(favoritesState.allFavorites) {
-        favoritesState.allFavorites.any { it.isTrackable }
-    }
-    LaunchedEffect(
-        preferences.priceAlertsEnabled,
-        preferences.syncInterval,
-        preferences.wifiOnlySync,
-        preferences.batterySaverSmartDefer,
-        hasTrackableFavorites
-    ) {
-        appContainer.priceCheckScheduler.syncSchedule(
-            preferences = preferences,
-            hasTrackableFavorites = hasTrackableFavorites
-        )
-    }
-
-    var pendingEditor by remember { mutableStateOf<PendingFavoriteEditor?>(null) }
+    var pendingEditor by remember { mutableStateOf<PendingCollectionEditor?>(null) }
     var showQuickCurrencySheet by rememberSaveable { mutableStateOf(false) }
 
     fun showMessage(message: String) {
@@ -175,18 +150,18 @@ fun EShopRadarApp(
         }
     }
 
-    fun showUndoRemovalSnackbar(removedGame: FavoriteGame) {
+    fun showUndoRemovalSnackbar(removedGame: CollectionGame) {
         coroutineScope.launch {
             val result = snackbarHostState.showSnackbar(
                 message = context.getString(
-                    R.string.favorites_removed_snackbar,
+                    R.string.collection_removed_snackbar,
                     removedGame.title
                 ),
-                actionLabel = context.getString(R.string.favorites_undo),
+                actionLabel = context.getString(R.string.collection_undo),
                 duration = SnackbarDuration.Short
             )
             if (result == SnackbarResult.ActionPerformed) {
-                favoritesViewModel.restoreFavorite(removedGame)
+                collectionViewModel.restoreGame(removedGame)
             }
         }
     }
@@ -211,15 +186,24 @@ fun EShopRadarApp(
         showMessage(context.getString(R.string.webview_link_copied))
     }
 
-    fun shareFavoriteItem(game: FavoriteGame, currency: SupportedCurrency) {
+    fun shareCollectionGame(game: CollectionGame, currency: SupportedCurrency) {
+        val cur = game.currencyCode.ifBlank { currency.code }
+        val statusLabel = when (game.status) {
+            GameCollectionStatus.TO_BUY -> context.getString(R.string.collection_status_to_buy)
+            GameCollectionStatus.WAITING_DEAL -> context.getString(R.string.collection_status_waiting_deal)
+            GameCollectionStatus.PLAYING -> context.getString(R.string.collection_status_playing)
+            GameCollectionStatus.COMPLETED -> context.getString(R.string.collection_status_completed)
+        }
         val parts = buildList {
-            add(game.title)
-            game.lastKnownPrice?.let { live ->
-                val cur = game.lastCheckedCurrency ?: currency.code
-                add("Güncel Fiyat: ${FavoritesRepository.formatTargetPrice(live)} $cur")
+            add("${game.title} ($statusLabel)")
+            game.notedPrice?.let { price ->
+                add("Not Edilen Fiyat: ${GameCollectionRepository.formatAmount(price)} $cur")
             }
-            game.targetPrice?.let { price ->
-                add("Hedef Bütçe: ${FavoritesRepository.formatTargetPrice(price)} ${currency.code}")
+            game.targetBudget?.let { budget ->
+                add("Hedef Bütçe: ${GameCollectionRepository.formatAmount(budget)} $cur")
+            }
+            game.storeRegion?.takeIf { it.isNotBlank() }?.let { region ->
+                add("Mağaza Bölgesi: $region")
             }
             if (!game.url.isNullOrBlank()) add(game.url)
             if (!game.notes.isNullOrBlank()) add("Not: ${game.notes}")
@@ -256,7 +240,7 @@ fun EShopRadarApp(
         }
     }
 
-    // Background pre-warming & silent preloading: wait briefly so Home paints smoothly first,
+    // Background pre-warming & silent preloading: wait briefly so Discover paints smoothly first,
     // then warm up Chromium and preload eShop-Prices in the background when hardware GPU supports it.
     LaunchedEffect(preferences.webviewPreloadEnabled) {
         if (preferences.webviewPreloadEnabled && !hasMountedEShopWebView) {
@@ -280,25 +264,60 @@ fun EShopRadarApp(
         }
     }
 
-    fun openUrlInEShopTab(url: String) {
-        hasMountedEShopWebView = true
-        webViewController.openUrl(url, preferences.currency)
-        navigateToTab(EShopRoute)
-    }
+    EShopRadarTheme(
+        themeMode = preferences.themeMode,
+        colorPalette = preferences.colorPalette
+    ) {
+        val isDarkTheme = when (preferences.themeMode) {
+            ThemeMode.DARK -> true
+            ThemeMode.LIGHT -> false
+            ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        }
+        val customTabToolbarArgb = MaterialTheme.colorScheme.surfaceContainerLowest.toArgb()
 
-    fun openSectionInEShopTab(section: EShopSection) {
-        hasMountedEShopWebView = true
-        webViewController.openSection(section, preferences.currency)
-        navigateToTab(EShopRoute)
-    }
+        fun openUrlInEShopTab(url: String) {
+            if (preferences.preferCustomTabsForEShop &&
+                EShopCustomTabLauncher.launch(context, url, customTabToolbarArgb, isDarkTheme)
+            ) {
+                return
+            }
+            hasMountedEShopWebView = true
+            webViewController.openUrl(url, preferences.currency)
+            navigateToTab(EShopRoute)
+        }
 
-    fun searchInEShopTab(query: String) {
-        hasMountedEShopWebView = true
-        webViewController.searchEShop(query, preferences.currency)
-        navigateToTab(EShopRoute)
-    }
+        fun openSectionInEShopTab(section: EShopSection) {
+            if (preferences.preferCustomTabsForEShop &&
+                EShopCustomTabLauncher.launch(
+                    context,
+                    section.buildUrl(preferences.currency),
+                    customTabToolbarArgb,
+                    isDarkTheme
+                )
+            ) {
+                return
+            }
+            hasMountedEShopWebView = true
+            webViewController.openSection(section, preferences.currency)
+            navigateToTab(EShopRoute)
+        }
 
-    EShopRadarTheme(themeMode = preferences.themeMode) {
+        fun searchInEShopTab(query: String) {
+            if (preferences.preferCustomTabsForEShop &&
+                EShopCustomTabLauncher.launch(
+                    context,
+                    UrlSafetyValidator.buildEShopSearchUrl(query, preferences.currency),
+                    customTabToolbarArgb,
+                    isDarkTheme
+                )
+            ) {
+                return
+            }
+            hasMountedEShopWebView = true
+            webViewController.searchEShop(query, preferences.currency)
+            navigateToTab(EShopRoute)
+        }
+
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavigationRail = maxWidth >= 600.dp
 
@@ -311,7 +330,6 @@ fun EShopRadarApp(
                     if (!useNavigationRail && isTopLevelScreen) {
                         EShopFloatingDockBar(
                             currentDestination = currentDestination,
-                            unreadAlertsCount = notificationsState.unreadCount,
                             onSelect = ::navigateToTab
                         )
                     }
@@ -325,7 +343,6 @@ fun EShopRadarApp(
                     if (useNavigationRail && isTopLevelScreen) {
                         EShopNavigationRail(
                             currentDestination = currentDestination,
-                            unreadAlertsCount = notificationsState.unreadCount,
                             onSelect = ::navigateToTab
                         )
                     }
@@ -336,23 +353,25 @@ fun EShopRadarApp(
                             .fillMaxHeight()
                     ) {
                         // Keep the live WebView mounted once opened so switching tabs never reloads
-                        // eShop-Prices or loses scroll position. Avoid wrapping AndroidView(WebView)
-                        // in an offscreen graphicsLayer alpha buffer to prevent RenderNode issues.
+                        // eShop-Prices or loses scroll position.
                         if (hasMountedEShopWebView) {
                             EShopWebViewHost(
                                 controller = webViewController,
                                 selectedCurrency = preferences.currency,
-                                savedFavorites = favoritesState.allFavorites,
+                                monthlyGameBudget = preferences.monthlyGameBudget,
+                                savedCollection = collectionState.allGames,
+                                isDarkTheme = isDarkTheme,
                                 isVisible = isEShopActive,
-                                onOpenFavoriteEditor = { title, url, existing ->
-                                    pendingEditor = PendingFavoriteEditor(
+                                onOpenCollectionEditor = { title, url, existing, prefilledPrice ->
+                                    pendingEditor = PendingCollectionEditor(
                                         title = existing?.title ?: title,
                                         url = existing?.url ?: url,
-                                        existing = existing
+                                        existing = existing,
+                                        prefilledPrice = prefilledPrice
                                     )
                                 },
                                 onCurrencyChipClick = { showQuickCurrencySheet = true },
-                                onSearchRecorded = homeViewModel::recordSearch,
+                                onSearchRecorded = discoverViewModel::recordSearch,
                                 onSharePageClick = { pageTitle, pageUrl ->
                                     val shareBody = if (pageTitle.isNotBlank()) {
                                         "$pageTitle\n$pageUrl"
@@ -373,7 +392,7 @@ fun EShopRadarApp(
 
                         NavHost(
                             navController = navController,
-                            startDestination = HomeRoute,
+                            startDestination = DiscoverRoute,
                             enterTransition = {
                                 fadeIn(AppMotionSpecs.standardTween(220)) +
                                     slideInVertically(AppMotionSpecs.standardTween(220)) { it / 28 }
@@ -392,37 +411,51 @@ fun EShopRadarApp(
                                 .fillMaxSize()
                                 .zIndex(if (isEShopActive) 0f else 2f)
                         ) {
-                            composable<HomeRoute> {
-                                HomeScreen(
-                                    homeViewModel = homeViewModel,
-                                    favoritesViewModel = favoritesViewModel,
-                                    notificationsViewModel = notificationsViewModel,
+                            composable<DiscoverRoute> {
+                                DiscoverScreen(
+                                    viewModel = discoverViewModel,
                                     onOpenEShop = { navigateToTab(EShopRoute) },
                                     onOpenEShopSection = ::openSectionInEShopTab,
                                     onSearchInEShop = ::searchInEShopTab,
                                     onOpenRecentUrl = ::openUrlInEShopTab,
-                                    onOpenAddFavoriteDialog = {
-                                        pendingEditor = PendingFavoriteEditor(title = "", url = "")
-                                    },
-                                    onOpenEditFavoriteDialog = { existing ->
-                                        pendingEditor = PendingFavoriteEditor(
-                                            title = existing.title,
-                                            url = existing.url.orEmpty(),
+                                    onOpenCollection = { navigateToTab(CollectionRoute) },
+                                    onSaveRecentToCollection = { title, url ->
+                                        val existing = collectionState.allGames.firstOrNull {
+                                            it.url == url
+                                        }
+                                        pendingEditor = PendingCollectionEditor(
+                                            title = existing?.title ?: title,
+                                            url = existing?.url ?: url,
                                             existing = existing
                                         )
                                     },
-                                    onSaveRecentToFavorite = { title, url ->
-                                        pendingEditor = PendingFavoriteEditor(title = title, url = url)
-                                    },
-                                    onShareFavorite = ::shareFavoriteItem,
-                                    onShowUndoRemoval = ::showUndoRemovalSnackbar,
-                                    onSyncMessage = ::showMessage,
                                     cachedOfflineSlugs = cachedOfflineSlugs
                                 )
                             }
 
                             composable<EShopRoute> {
                                 Box(modifier = Modifier.fillMaxSize())
+                            }
+
+                            composable<CollectionRoute> {
+                                CollectionScreen(
+                                    viewModel = collectionViewModel,
+                                    cachedOfflineSlugs = cachedOfflineSlugs,
+                                    onOpenAddDialog = {
+                                        pendingEditor = PendingCollectionEditor(title = "", url = "")
+                                    },
+                                    onOpenEditDialog = { existing ->
+                                        pendingEditor = PendingCollectionEditor(
+                                            title = existing.title,
+                                            url = existing.url.orEmpty(),
+                                            existing = existing
+                                        )
+                                    },
+                                    onOpenUrlInEShop = ::openUrlInEShopTab,
+                                    onShareGame = ::shareCollectionGame,
+                                    onShowUndoRemoval = ::showUndoRemovalSnackbar,
+                                    onStatusMessage = ::showMessage
+                                )
                             }
 
                             composable<SettingsRoute> {
@@ -440,7 +473,7 @@ fun EShopRadarApp(
                                     onRecentHistoryCleared = {
                                         showMessage(context.getString(R.string.settings_recent_cleared))
                                     },
-                                    onExportFavorites = { text ->
+                                    onExportCollection = { text ->
                                         if (text.isNullOrBlank()) {
                                             showMessage(context.getString(R.string.settings_export_empty))
                                         } else {
@@ -466,42 +499,51 @@ fun EShopRadarApp(
 
         pendingEditor?.let { request ->
             val existing = request.existing
-            AddFavoriteDialog(
+            CollectionGameDialog(
                 isEditMode = existing != null,
                 initialTitle = request.title,
                 initialUrl = request.url,
+                initialStatus = existing?.status ?: GameCollectionStatus.TO_BUY,
+                initialNotedPrice = request.prefilledPrice ?: existing?.notedPrice,
+                initialTargetBudget = existing?.targetBudget,
+                initialStoreRegion = existing?.storeRegion.orEmpty(),
+                initialRating = existing?.rating,
                 initialNotes = existing?.notes.orEmpty(),
-                initialTargetPrice = existing?.targetPrice,
-                initialCategory = existing?.category ?: FavoriteCategory.WISHLIST,
                 currency = preferences.currency,
                 onDismiss = { pendingEditor = null },
                 onDelete = if (existing != null) {
                     {
-                        favoritesViewModel.removeFavorite(existing)
+                        collectionViewModel.removeGame(existing)
                         pendingEditor = null
                         showUndoRemovalSnackbar(existing)
                     }
                 } else null,
-                onConfirm = { title, url, notes, targetPrice, category ->
+                onConfirm = { title, url, status, notedPrice, targetBudget, storeRegion, rating, notes ->
                     if (existing != null) {
-                        favoritesViewModel.updateFavorite(
+                        collectionViewModel.updateGame(
                             existing = existing,
                             title = title,
                             url = url,
-                            notes = notes,
-                            targetPrice = targetPrice,
-                            category = category
+                            status = status,
+                            notedPrice = notedPrice,
+                            targetBudget = targetBudget,
+                            storeRegion = storeRegion,
+                            rating = rating,
+                            notes = notes
                         )
-                        showMessage(context.getString(R.string.favorites_updated_snackbar, title))
+                        showMessage(context.getString(R.string.collection_updated_snackbar, title))
                     } else {
-                        favoritesViewModel.addFavorite(
+                        collectionViewModel.addGame(
                             title = title,
                             url = url,
-                            notes = notes,
-                            targetPrice = targetPrice,
-                            category = category
+                            status = status,
+                            notedPrice = notedPrice,
+                            targetBudget = targetBudget,
+                            storeRegion = storeRegion,
+                            rating = rating,
+                            notes = notes
                         )
-                        showMessage(context.getString(R.string.favorites_added_snackbar, title))
+                        showMessage(context.getString(R.string.collection_added_snackbar, title))
                     }
                     pendingEditor = null
                 }
@@ -519,12 +561,11 @@ fun EShopRadarApp(
 }
 
 /**
- * Clean, spacious 3-tab neo-console floating pill dock respecting system navigation bar insets.
+ * Clean, spacious 4-tab neo-console floating pill dock respecting system navigation bar insets.
  */
 @Composable
 private fun EShopFloatingDockBar(
     currentDestination: androidx.navigation.NavDestination?,
-    unreadAlertsCount: Int,
     onSelect: (Any) -> Unit
 ) {
     Surface(
@@ -534,7 +575,7 @@ private fun EShopFloatingDockBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
@@ -556,21 +597,22 @@ private fun EShopFloatingDockBar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val activePillBrush = Brush.horizontalGradient(
-                        colors = listOf(MaterialTheme.colorScheme.primary, NeonMagenta)
+                        colors = listOf(
+                            MaterialTheme.colorScheme.primary,
+                            EShopRadarThemeTokens.accents.primaryGradientEnd
+                        )
                     )
                     TopLevelDestination.entries.forEach { destination ->
                         val selected = currentDestination?.hasRoute(destination.route::class) == true
-                        val showUnreadDot = destination == TopLevelDestination.HOME &&
-                            unreadAlertsCount > 0
                         val label = stringResource(destination.labelRes)
                         val contentTint by animateColorAsState(
                             targetValue = if (selected) {
-                                Color.White
+                                MaterialTheme.colorScheme.onPrimary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
@@ -614,7 +656,7 @@ private fun EShopFloatingDockBar(
                                         .background(activePillBrush, pillShape)
                                 )
                                 Column(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center
                                 ) {
@@ -628,17 +670,8 @@ private fun EShopFloatingDockBar(
                                             imageVector = if (selected) destination.selectedIcon else destination.unselectedIcon,
                                             contentDescription = label,
                                             tint = contentTint,
-                                            modifier = Modifier.size(22.dp)
+                                            modifier = Modifier.size(21.dp)
                                         )
-                                        if (showUnreadDot) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .size(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.secondary)
-                                            )
-                                        }
                                     }
                                     Text(
                                         text = label,
@@ -660,7 +693,6 @@ private fun EShopFloatingDockBar(
 @Composable
 private fun EShopNavigationRail(
     currentDestination: androidx.navigation.NavDestination?,
-    unreadAlertsCount: Int,
     onSelect: (Any) -> Unit
 ) {
     NavigationRail(
@@ -668,28 +700,15 @@ private fun EShopNavigationRail(
     ) {
         TopLevelDestination.entries.forEach { destination ->
             val selected = currentDestination?.hasRoute(destination.route::class) == true
-            val showUnreadDot = destination == TopLevelDestination.HOME &&
-                unreadAlertsCount > 0
             val label = stringResource(destination.labelRes)
             NavigationRailItem(
                 selected = selected,
                 onClick = { onSelect(destination.route) },
                 icon = {
-                    Box {
-                        Icon(
-                            imageVector = if (selected) destination.selectedIcon else destination.unselectedIcon,
-                            contentDescription = label
-                        )
-                        if (showUnreadDot) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.secondary)
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = if (selected) destination.selectedIcon else destination.unselectedIcon,
+                        contentDescription = label
+                    )
                 },
                 label = { Text(label) },
                 colors = NavigationRailItemDefaults.colors(

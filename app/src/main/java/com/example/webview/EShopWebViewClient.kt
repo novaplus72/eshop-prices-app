@@ -34,6 +34,7 @@ class EShopWebViewClient(
     private val onRenderProcessGoneCallback: (didCrash: Boolean) -> Unit = {},
     private val onPageCommitVisibleCallback: (view: WebView, url: String) -> Unit = { _, _ -> },
     private val isAdTrackerBlockerEnabled: () -> Boolean = { true },
+    private val isSecurityVerificationActive: () -> Boolean = { false },
     private val onSubresourceBlockedCallback: () -> Unit = {},
     private val isOfflineModeProvider: () -> Boolean = { false },
     private val offlineMainFrameResponseProvider: (url: String) -> WebResourceResponse? = { null }
@@ -58,6 +59,7 @@ class EShopWebViewClient(
                 }
             }
             if (isAdTrackerBlockerEnabled() &&
+                !isSecurityVerificationActive() &&
                 WebViewAdTrackerBlocker.shouldBlockSubresource(request.url, request.isForMainFrame)
             ) {
                 onSubresourceBlockedCallback()

@@ -1,11 +1,7 @@
 package com.example.ui.screens
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -43,11 +40,9 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Policy
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SettingsSuggest
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -71,12 +66,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
-import com.example.data.WatchlistBackupManager
-import com.example.domain.PriceSyncInterval
+import com.example.data.CollectionBackupManager
+import com.example.domain.AppColorPalette
 import com.example.domain.ThemeMode
 import com.example.settings.SettingsViewModel
 import com.example.ui.components.AppMotionSpecs
@@ -84,11 +78,10 @@ import com.example.ui.components.CurrencyPickerBottomSheet
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.pressScaleEffect
+import com.example.ui.theme.palettePreviewSwatches
 import com.example.ui.theme.radarAtmosphereBackground
 import com.example.webview.CachedProductPage
 import com.example.webview.WebViewOfflineCache
-import java.text.DateFormat
-import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -102,7 +95,7 @@ fun SettingsScreen(
     onOpenPrivacy: () -> Unit,
     onClearWebViewCache: () -> Unit,
     onRecentHistoryCleared: () -> Unit,
-    onExportFavorites: (String?) -> Unit,
+    onExportCollection: (String?) -> Unit,
     onStatusMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
     blockedTrackerCountFlow: StateFlow<Int> = remember { MutableStateFlow(0) },
@@ -116,16 +109,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var showCurrencySheet by rememberSaveable { mutableStateOf(false) }
-    var permissionDeniedNotice by remember { mutableStateOf(false) }
 
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        permissionDeniedNotice = !granted
-        viewModel.setPriceAlertsEnabled(true)
-    }
-
-    // Zero-permission SAF launcher to save portable JSON watchlist backup
+    // Zero-permission SAF launcher to save portable JSON collection backup
     val backupJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -149,7 +134,7 @@ fun SettingsScreen(
         }
     }
 
-    // Zero-permission SAF launcher to restore/merge watchlist from a JSON backup file
+    // Zero-permission SAF launcher to restore/merge collection from a JSON backup file
     val restoreJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -158,7 +143,7 @@ fun SettingsScreen(
             val rawJson = withContext(Dispatchers.IO) {
                 runCatching {
                     context.contentResolver.openInputStream(uri)?.use { stream ->
-                        WatchlistBackupManager.readBoundedUtf8(stream).getOrNull()
+                        CollectionBackupManager.readBoundedUtf8(stream).getOrNull()
                     }
                 }.getOrNull()
             }
@@ -185,34 +170,6 @@ fun SettingsScreen(
         }
     }
 
-    fun handlePriceAlertToggle(enabled: Boolean) {
-        if (!enabled) {
-            permissionDeniedNotice = false
-            viewModel.setPriceAlertsEnabled(false)
-            return
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val hasPermission = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (hasPermission) {
-                permissionDeniedNotice = false
-                viewModel.setPriceAlertsEnabled(true)
-            } else {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        } else {
-            viewModel.setPriceAlertsEnabled(true)
-        }
-    }
-
-    val formattedLastSync = remember(prefs.lastBackgroundSyncAt) {
-        prefs.lastBackgroundSyncAt?.let {
-            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it))
-        }
-    }
-
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -235,9 +192,10 @@ fun SettingsScreen(
                 )
             }
 
-            // Visual Theme Preview Cards
+            // Visual Theme & Color Palette Preview Cards
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val activeSwatches = palettePreviewSwatches(prefs.colorPalette)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SectionHeader(title = stringResource(R.string.settings_appearance_section))
 
                     Row(
@@ -247,8 +205,8 @@ fun SettingsScreen(
                         ThemePreviewTile(
                             label = stringResource(R.string.settings_theme_dark),
                             icon = Icons.Rounded.DarkMode,
-                            previewColors = listOf(Color(0xFF0B0C11), Color(0xFF1F2330)),
-                            accentDot = Color(0xFFFF3D68),
+                            previewColors = listOf(Color(0xFF0B0F1A), activeSwatches.third),
+                            accentDot = activeSwatches.first,
                             selected = prefs.themeMode == ThemeMode.DARK,
                             onClick = { viewModel.setThemeMode(ThemeMode.DARK) },
                             modifier = Modifier
@@ -258,8 +216,8 @@ fun SettingsScreen(
                         ThemePreviewTile(
                             label = stringResource(R.string.settings_theme_light),
                             icon = Icons.Rounded.LightMode,
-                            previewColors = listOf(Color(0xFFF4F6FA), Color(0xFFFFFFFF)),
-                            accentDot = Color(0xFFE02452),
+                            previewColors = listOf(Color(0xFFF5F7FC), Color(0xFFFFFFFF)),
+                            accentDot = activeSwatches.first,
                             selected = prefs.themeMode == ThemeMode.LIGHT,
                             onClick = { viewModel.setThemeMode(ThemeMode.LIGHT) },
                             modifier = Modifier
@@ -269,14 +227,60 @@ fun SettingsScreen(
                         ThemePreviewTile(
                             label = stringResource(R.string.settings_theme_system),
                             icon = Icons.Rounded.SettingsSuggest,
-                            previewColors = listOf(Color(0xFF171A24), Color(0xFFEDF1F7)),
-                            accentDot = Color(0xFF22F2C8),
+                            previewColors = listOf(activeSwatches.third, Color(0xFFEDF2FA)),
+                            accentDot = activeSwatches.second,
                             selected = prefs.themeMode == ThemeMode.SYSTEM,
                             onClick = { viewModel.setThemeMode(ThemeMode.SYSTEM) },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("theme_option_system")
                         )
+                    }
+
+                    // Curated Color Palette Selector
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_palette_label),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AppColorPalette.entries.forEach { palette ->
+                                    val (pColor, sColor, bgColor) = palettePreviewSwatches(palette)
+                                    val selected = prefs.colorPalette == palette
+                                    val labelRes = when (palette) {
+                                        AppColorPalette.CONSOLE_EMBER -> R.string.settings_palette_console_ember
+                                        AppColorPalette.CYBER_EMERALD -> R.string.settings_palette_cyber_emerald
+                                        AppColorPalette.MIDNIGHT_SAPPHIRE -> R.string.settings_palette_midnight_sapphire
+                                        AppColorPalette.SOLAR_GOLD -> R.string.settings_palette_solar_gold
+                                    }
+                                    PaletteSwatchCard(
+                                        label = stringResource(labelRes),
+                                        primarySwatch = pColor,
+                                        secondarySwatch = sColor,
+                                        backdropSwatch = bgColor,
+                                        selected = selected,
+                                        onClick = { viewModel.setColorPalette(palette) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("palette_option_${palette.storageKey}")
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -308,6 +312,14 @@ fun SettingsScreen(
                                 },
                                 onClick = { showCurrencySheet = true },
                                 testTag = "settings_currency_row"
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            SettingsToggleRow(
+                                title = stringResource(R.string.settings_custom_tabs_title),
+                                subtitle = stringResource(R.string.settings_custom_tabs_desc),
+                                checked = prefs.preferCustomTabsForEShop,
+                                onCheckedChange = viewModel::setPreferCustomTabsForEShop,
+                                testTag = "toggle_custom_tabs_eshop"
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             SettingsToggleRow(
@@ -373,250 +385,6 @@ fun SettingsScreen(
                 }
             }
 
-            // Full Price Tracking & Battery-Friendly Controls moved into Settings
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(title = stringResource(R.string.settings_notifications_section))
-
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            SettingsToggleRow(
-                                title = stringResource(R.string.notifications_enable_price_alerts),
-                                subtitle = stringResource(R.string.notifications_enable_price_alerts_desc),
-                                checked = prefs.priceAlertsEnabled,
-                                onCheckedChange = ::handlePriceAlertToggle,
-                                testTag = "toggle_price_alerts"
-                            )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            SettingsToggleRow(
-                                title = stringResource(R.string.notifications_enable_drop_alerts),
-                                subtitle = stringResource(R.string.notifications_enable_drop_alerts_desc),
-                                checked = prefs.notifyOnPriceDrop,
-                                onCheckedChange = viewModel::setNotifyOnPriceDrop,
-                                testTag = "toggle_drop_alerts"
-                            )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            SettingsToggleRow(
-                                title = stringResource(R.string.notifications_enable_rise_alerts),
-                                subtitle = stringResource(R.string.notifications_enable_rise_alerts_desc),
-                                checked = prefs.notifyOnPriceRise,
-                                onCheckedChange = viewModel::setNotifyOnPriceRise,
-                                testTag = "toggle_rise_alerts"
-                            )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                            // Doze-Friendly Sync Interval Selector
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Schedule,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = stringResource(R.string.notifications_sync_interval_label),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    PriceSyncInterval.entries.forEach { interval ->
-                                        val selected = prefs.syncInterval == interval
-                                        val chipBg by animateColorAsState(
-                                            targetValue = if (selected) {
-                                                MaterialTheme.colorScheme.primaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceContainerHigh
-                                            },
-                                            animationSpec = AppMotionSpecs.standardTween(200),
-                                            label = "intervalBg"
-                                        )
-                                        val chipBorder by animateColorAsState(
-                                            targetValue = if (selected) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.outlineVariant
-                                            },
-                                            animationSpec = AppMotionSpecs.standardTween(200),
-                                            label = "intervalBorder"
-                                        )
-                                        val chipText by animateColorAsState(
-                                            targetValue = if (selected) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            animationSpec = AppMotionSpecs.standardTween(200),
-                                            label = "intervalText"
-                                        )
-                                        val interactionSource = remember { MutableInteractionSource() }
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = chipBg,
-                                            border = BorderStroke(1.dp, chipBorder),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .pressScaleEffect(interactionSource, pressedScale = 0.95f)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable(
-                                                    interactionSource = interactionSource,
-                                                    indication = androidx.compose.material3.ripple(),
-                                                    onClick = { viewModel.setSyncInterval(interval) }
-                                                )
-                                                .testTag("interval_${interval.hours}h")
-                                        ) {
-                                            Box(
-                                                modifier = Modifier.padding(vertical = 10.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = stringResource(
-                                                        R.string.notifications_interval_hours,
-                                                        interval.hours.toInt()
-                                                    ),
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = chipText
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            SettingsToggleRow(
-                                title = stringResource(R.string.notifications_wifi_only),
-                                subtitle = stringResource(R.string.notifications_wifi_only_desc),
-                                checked = prefs.wifiOnlySync,
-                                onCheckedChange = viewModel::setWifiOnlySync,
-                                testTag = "toggle_wifi_only"
-                            )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            SettingsToggleRow(
-                                title = stringResource(R.string.notifications_battery_guard),
-                                subtitle = stringResource(R.string.notifications_battery_guard_desc),
-                                checked = prefs.batterySaverSmartDefer,
-                                onCheckedChange = viewModel::setBatterySaverSmartDefer,
-                                testTag = "toggle_battery_guard"
-                            )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            SettingsToggleRow(
-                                title = stringResource(R.string.notifications_enable_vibration),
-                                subtitle = stringResource(R.string.notifications_enable_vibration_desc),
-                                checked = prefs.vibrationEnabled,
-                                onCheckedChange = viewModel::setVibrationEnabled,
-                                testTag = "toggle_alert_vibration"
-                            )
-
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    item(key = "badge_doze") {
-                                        StatusPill(
-                                            label = stringResource(R.string.notifications_badge_doze),
-                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                    }
-                                    item(key = "badge_parallel") {
-                                        StatusPill(
-                                            label = stringResource(R.string.notifications_badge_parallel),
-                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
-                                    }
-                                    item(key = "badge_webview_sleep") {
-                                        StatusPill(
-                                            label = stringResource(R.string.notifications_badge_webview_sleep),
-                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    item(key = "badge_etag") {
-                                        StatusPill(
-                                            label = stringResource(R.string.notifications_badge_etag),
-                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    item(key = "badge_battery") {
-                                        StatusPill(
-                                            label = stringResource(R.string.notifications_badge_battery),
-                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                if (formattedLastSync != null || !prefs.lastSyncSummary.isNullOrBlank()) {
-                                    val detail = buildList {
-                                        formattedLastSync?.let {
-                                            add(stringResource(R.string.notifications_last_sync, it))
-                                        }
-                                        prefs.lastSyncSummary?.takeIf { it.isNotBlank() }?.let { add(it) }
-                                    }.joinToString(" · ")
-                                    Text(
-                                        text = detail,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        visible = permissionDeniedNotice,
-                        enter = fadeIn(AppMotionSpecs.standardTween(200)),
-                        exit = fadeOut(AppMotionSpecs.standardTween(160))
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.WarningAmber,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = stringResource(R.string.notifications_permission_denied),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
             // Data, JSON Backup/Restore, Cache & Share
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -633,7 +401,7 @@ fun SettingsScreen(
                                 title = stringResource(R.string.settings_backup_json),
                                 subtitle = stringResource(R.string.settings_backup_json_desc),
                                 onClick = {
-                                    backupJsonLauncher.launch("eshop_radar_backup.json")
+                                    backupJsonLauncher.launch("eshop_radar_collection.json")
                                 },
                                 testTag = "settings_backup_json_row"
                             )
@@ -650,12 +418,12 @@ fun SettingsScreen(
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             SettingsActionRow(
                                 icon = Icons.Rounded.Share,
-                                title = stringResource(R.string.settings_export_favorites),
-                                subtitle = stringResource(R.string.settings_export_favorites_desc),
+                                title = stringResource(R.string.settings_export_collection),
+                                subtitle = stringResource(R.string.settings_export_collection_desc),
                                 onClick = {
-                                    viewModel.exportFavoritesText(onExportFavorites)
+                                    viewModel.exportCollectionText(onExportCollection)
                                 },
-                                testTag = "settings_export_favorites_row"
+                                testTag = "settings_export_collection_row"
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             SettingsActionRow(
@@ -939,6 +707,78 @@ private fun SettingsActionRow(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun PaletteSwatchCard(
+    label: String,
+    primarySwatch: Color,
+    secondarySwatch: Color,
+    backdropSwatch: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) primarySwatch else MaterialTheme.colorScheme.outlineVariant,
+        animationSpec = AppMotionSpecs.standardTween(200),
+        label = "paletteCardBorder"
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Surface(
+        modifier = modifier
+            .pressScaleEffect(interactionSource, pressedScale = 0.95f)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = onClick
+            ),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(backdropSwatch),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(primarySwatch)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(secondarySwatch)
+                    )
+                }
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
         }
     }

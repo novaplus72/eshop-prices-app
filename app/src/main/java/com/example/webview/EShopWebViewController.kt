@@ -57,8 +57,8 @@ class EShopWebViewController(
     private val _isScrolledDownFlow = MutableStateFlow(false)
     val isScrolledDownFlow: StateFlow<Boolean> = _isScrolledDownFlow.asStateFlow()
 
-    private val _isHeaderVisibleFlow = MutableStateFlow(true)
-    val isHeaderVisibleFlow: StateFlow<Boolean> = _isHeaderVisibleFlow.asStateFlow()
+    private val _headerRevealRequestFlow = MutableStateFlow(0)
+    val headerRevealRequestFlow: StateFlow<Int> = _headerRevealRequestFlow.asStateFlow()
 
     private val offlineCache = WebViewOfflineCache(context)
     val cachedPagesFlow: StateFlow<List<CachedProductPage>> = offlineCache.cachedPagesFlow
@@ -94,6 +94,7 @@ class EShopWebViewController(
     private var adTrackerBlockerEnabled: Boolean = true
 
     private var webView: WebView? = null
+    private var defaultWebViewUserAgent: String? = null
     private var webViewBackgroundColorArgb: Int? = null
     private var hasInitializedInitialUrl = false
     private var lastLoadedCurrency: SupportedCurrency? = null
@@ -101,13 +102,17 @@ class EShopWebViewController(
     private var isActivityResumed = true
     private var isTabActive = false
     private var isBackgroundPreloading = false
-    private var scrollAccumulatedDelta = 0
+    private var scrollChangedObserver: ((scrollY: Int, oldScrollY: Int) -> Unit)? = null
 
     init {
         runCatching {
             connectivityManager?.registerDefaultNetworkCallback(networkCallback)
             networkCallbackRegistered = connectivityManager != null
         }
+    }
+
+    fun setOnScrollChangedObserver(observer: ((scrollY: Int, oldScrollY: Int) -> Unit)?) {
+        scrollChangedObserver = observer
     }
 
     fun setAdTrackerBlockerEnabled(enabled: Boolean) {
@@ -120,10 +125,7 @@ class EShopWebViewController(
     }
 
     fun showHeader() {
-        scrollAccumulatedDelta = 0
-        if (!_isHeaderVisibleFlow.value) {
-            _isHeaderVisibleFlow.value = true
-        }
+        _headerRevealRequestFlow.value += 1
     }
 
     /**
@@ -184,7 +186,15 @@ class EShopWebViewController(
                 if (_isScrolledDownFlow.value != scrolledFar) {
                     _isScrolledDownFlow.value = scrolledFar
                 }
-                handleHeaderScroll(scrollY = scrollY, oldScrollY = oldScrollY)
+                scrollChangedObserver?.invoke(scrollY, oldScrollY)
+            }
+            setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
+                _uiState.update { state ->
+                    state.copy(
+                        findActiveMatchIndex = if (numberOfMatches > 0) activeMatchOrdinal + 1 else 0,
+                        findTotalMatches = numberOfMatches
+                    )
+                }
             }
             configureSecureSettings(this, enableOffscreenPreRaster = enableOffscreenPreRaster)
             configureClients(this)
@@ -249,9 +259,14 @@ class EShopWebViewController(
             mediaPlaybackRequiresUserGesture = true
             setGeolocationEnabled(false)
             setNeedInitialFocus(false)
-            // Strip only the embedded `; wv` WebView token so Cloudflare recognizes standard
-            // Android Chrome and persists clearance properly instead of re-prompting.
-            userAgentString = EShopSessionBridge.registerWebViewUserAgent(userAgentString)
+            textZoom = _uiState.value.textZoomPercent.coerceIn(75, 150)
+            // Keep the genuine WebView User-Agent unmodified so HTTP User-Agent, Sec-CH-UA
+            // client hints, and navigator.userAgentData remain 100% consistent for Cloudflare Turnstile.
+            val genuineUa = EShopSessionBridge.recordAuthenticWebViewUserAgent(userAgentString)
+            defaultWebViewUserAgent = genuineUa
+            if (_uiState.value.isDesktopMode) {
+                userAgentString = EShopSessionBridge.buildDesktopUserAgent(genuineUa)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 safeBrowsingEnabled = true
             }
@@ -289,12 +304,16 @@ class EShopWebViewController(
                     _progressFlow.value = 88
                 }
                 val isChallenge = EShopSessionBridge.isCloudflareChallengePage(url, web.title)
+                if (!isChallenge) {
+                    flushCookiesAsync()
+                }
                 _uiState.update { current ->
                     current.copy(
                         currentUrl = url,
                         pageContext = UrlSafetyValidator.detectPageContext(url),
                         currentGameSlug = UrlSafetyValidator.extractEShopGameSlug(url),
                         isSecurityVerification = isChallenge,
+                        hasVerifiedSession = !isChallenge && EShopSessionBridge.hasCloudflareClearanceCookie(),
                         canGoBack = web.canGoBack(),
                         canGoForward = web.canGoForward()
                     )
@@ -314,6 +333,7 @@ class EShopWebViewController(
                 // Always flush cookies promptly, especially right after passing Cloudflare verification,
                 // so the cf_clearance token is persisted to disk across app restarts.
                 flushCookiesAsync()
+                val hasClearance = !isChallenge && EShopSessionBridge.hasCloudflareClearanceCookie()
                 _progressFlow.value = 100
                 _uiState.update {
                     it.copy(
@@ -323,6 +343,7 @@ class EShopWebViewController(
                         currentGameSlug = UrlSafetyValidator.extractEShopGameSlug(url),
                         isLoading = false,
                         isSecurityVerification = isChallenge,
+                        hasVerifiedSession = hasClearance || (!isChallenge && it.hasVerifiedSession),
                         isViewingOfflineCache = !online && cachedEntry != null,
                         offlineCachedAt = if (!online) cachedEntry?.savedAt else null,
                         canGoBack = web.canGoBack(),
@@ -336,14 +357,9 @@ class EShopWebViewController(
                     syncWebViewActiveState()
                 }
                 if (!isChallenge && _uiState.value.errorState == WebViewErrorState.None) {
+                    // Record visited game metadata only; avoid secondary HttpURLConnection fetches
+                    // whose non-Chromium TLS fingerprint can invalidate Cloudflare cf_clearance.
                     onGamePageVisited(url, title)
-                    if (online && UrlSafetyValidator.isEShopGameDetailUrl(url)) {
-                        offlineCache.captureLiveProductPageAsync(
-                            url = url,
-                            pageTitle = title,
-                            currency = _uiState.value.activeCurrency
-                        )
-                    }
                 }
             },
             onMainFrameErrorCallback = { error ->
@@ -374,6 +390,7 @@ class EShopWebViewController(
                 handleRenderProcessGone(didCrash)
             },
             isAdTrackerBlockerEnabled = { adTrackerBlockerEnabled },
+            isSecurityVerificationActive = { _uiState.value.isSecurityVerification },
             onSubresourceBlockedCallback = {
                 _blockedRequestsCountFlow.value = blockedRequestsCounter.incrementAndGet()
             },
@@ -651,36 +668,6 @@ class EShopWebViewController(
         showHeader()
     }
 
-    private fun handleHeaderScroll(scrollY: Int, oldScrollY: Int) {
-        if (scrollY <= HEADER_ALWAYS_VISIBLE_TOP_PX) {
-            scrollAccumulatedDelta = 0
-            if (!_isHeaderVisibleFlow.value) {
-                _isHeaderVisibleFlow.value = true
-            }
-            return
-        }
-        val dy = scrollY - oldScrollY
-        if (dy == 0) return
-
-        // Reset accumulator cleanly whenever scroll direction reverses
-        if ((dy > 0 && scrollAccumulatedDelta < 0) || (dy < 0 && scrollAccumulatedDelta > 0)) {
-            scrollAccumulatedDelta = 0
-        }
-        scrollAccumulatedDelta += dy
-
-        if (scrollAccumulatedDelta >= HEADER_HIDE_DELTA_PX && scrollY > HEADER_HIDE_MIN_SCROLL_Y_PX) {
-            scrollAccumulatedDelta = 0
-            if (_isHeaderVisibleFlow.value) {
-                _isHeaderVisibleFlow.value = false
-            }
-        } else if (scrollAccumulatedDelta <= -HEADER_SHOW_DELTA_PX) {
-            scrollAccumulatedDelta = 0
-            if (!_isHeaderVisibleFlow.value) {
-                _isHeaderVisibleFlow.value = true
-            }
-        }
-    }
-
     fun clearCache() {
         webView?.clearCache(true)
         offlineCache.clearAll()
@@ -768,6 +755,64 @@ class EShopWebViewController(
             _uiState.update { it.copy(errorState = WebViewErrorState.None) }
             view.goForward()
         }
+    }
+
+    fun toggleDesktopMode() {
+        val nextDesktop = !_uiState.value.isDesktopMode
+        _uiState.update { it.copy(isDesktopMode = nextDesktop) }
+        val view = webView ?: return
+        val baseUa = defaultWebViewUserAgent ?: view.settings.userAgentString
+        view.settings.userAgentString = if (nextDesktop) {
+            EShopSessionBridge.buildDesktopUserAgent(baseUa)
+        } else {
+            baseUa
+        }
+        view.settings.useWideViewPort = true
+        view.settings.loadWithOverviewMode = true
+        view.reload()
+    }
+
+    fun setTextZoomPercent(percent: Int) {
+        val clamped = percent.coerceIn(75, 150)
+        _uiState.update { it.copy(textZoomPercent = clamped) }
+        webView?.settings?.textZoom = clamped
+    }
+
+    fun findInPage(query: String) {
+        val view = webView ?: return
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            clearFindInPage()
+        } else {
+            view.findAllAsync(clean)
+        }
+    }
+
+    fun findNextMatch(forward: Boolean) {
+        webView?.findNext(forward)
+    }
+
+    fun clearFindInPage() {
+        webView?.clearMatches()
+        _uiState.update {
+            it.copy(findActiveMatchIndex = 0, findTotalMatches = 0)
+        }
+    }
+
+    fun openCurrentInCustomTab(toolbarColorArgb: Int, isDarkTheme: Boolean): Boolean {
+        val targetUrl = _uiState.value.currentUrl.takeIf {
+            UrlSafetyValidator.isTrustedEShopUrl(it)
+        } ?: _uiState.value.activeCurrency.buildEShopPricesHomeUrl()
+        val launched = EShopCustomTabLauncher.launch(
+            context = context,
+            rawUrl = targetUrl,
+            toolbarColor = toolbarColorArgb,
+            isDarkTheme = isDarkTheme
+        )
+        if (!launched) {
+            openCurrentInExternalBrowser()
+        }
+        return launched
     }
 
     fun openCurrentInExternalBrowser() {
@@ -890,10 +935,6 @@ class EShopWebViewController(
 
     companion object {
         private const val SCROLL_TOP_THRESHOLD_PX = 420
-        private const val HEADER_ALWAYS_VISIBLE_TOP_PX = 96
-        private const val HEADER_HIDE_MIN_SCROLL_Y_PX = 160
-        private const val HEADER_HIDE_DELTA_PX = 72
-        private const val HEADER_SHOW_DELTA_PX = 36
         private val cookieFlushExecutor = Executors.newSingleThreadExecutor()
 
         internal fun isVirtualizedGpuEnvironment(): Boolean {
@@ -911,30 +952,45 @@ class EShopWebViewController(
                 fingerprint.contains("cuttlefish") ||
                 fingerprint.contains("vsoc") ||
                 fingerprint.contains("sdk_gphone") ||
+                fingerprint.contains("gce") ||
+                fingerprint.contains("cf_x86") ||
+                fingerprint.contains("cf_arm") ||
                 hardware.contains("goldfish") ||
                 hardware.contains("ranchu") ||
                 hardware.contains("cuttlefish") ||
                 hardware.contains("vsoc") ||
                 hardware.contains("virtio") ||
+                hardware.contains("crosvm") ||
+                hardware.contains("gce") ||
                 hardware.contains("qemu") ||
                 hardware.contains("vbox") ||
                 board.contains("goldfish") ||
                 board.contains("ranchu") ||
                 board.contains("cuttlefish") ||
                 board.contains("vsoc") ||
+                board.contains("crosvm") ||
+                board.contains("gce") ||
                 manufacturer.contains("genymotion") ||
                 model.contains("emulator") ||
                 model.contains("google_sdk") ||
                 model.contains("android sdk built for") ||
                 model.contains("cuttlefish") ||
                 model.contains("sdk_gphone") ||
+                model.contains("android_x86") ||
                 product.contains("sdk_gphone") ||
                 product.contains("google_sdk") ||
                 product.contains("sdk_x86") ||
                 product.contains("aosp_cf") ||
+                product.contains("cf_x86") ||
+                product.contains("cf_arm") ||
                 product.contains("vsoc") ||
+                product.contains("gce") ||
                 product.contains("emulator") ||
                 product.contains("simulator") ||
+                device.contains("vsoc") ||
+                device.contains("cf_x86") ||
+                device.contains("cf_arm") ||
+                device.contains("emu") ||
                 (brand.startsWith("generic") && device.startsWith("generic"))
         }
     }
