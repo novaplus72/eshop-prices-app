@@ -42,14 +42,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.FindInPage
 import androidx.compose.material.icons.rounded.GppBad
 import androidx.compose.material.icons.rounded.Home
@@ -62,6 +61,7 @@ import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewList
@@ -156,7 +156,10 @@ fun EShopWebViewHost(
     isDarkTheme: Boolean,
     isVisible: Boolean,
     onOpenCollectionEditor: (title: String, url: String, existing: CollectionGame?, prefilledPrice: Double?) -> Unit,
+    onQuickAddToCollection: (title: String, url: String) -> Unit,
+    onCycleGameStatus: (CollectionGame) -> Unit,
     onCurrencyChipClick: () -> Unit,
+    onSelectCurrency: (SupportedCurrency) -> Unit,
     onSearchRecorded: (String) -> Unit,
     onSharePageClick: (title: String, url: String) -> Unit,
     onCopyLinkClick: (url: String) -> Unit,
@@ -172,6 +175,7 @@ fun EShopWebViewHost(
 
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var findExpanded by rememberSaveable { mutableStateOf(false) }
+    var findText by rememberSaveable { mutableStateOf("") }
     var showToolsSheet by rememberSaveable { mutableStateOf(false) }
     var showCalculatorSheet by rememberSaveable { mutableStateOf(false) }
     var measuredHeaderHeightPx by remember { mutableIntStateOf(0) }
@@ -186,6 +190,7 @@ fun EShopWebViewHost(
         controller.setTabActive(isVisible)
         if (!isVisible && findExpanded) {
             findExpanded = false
+            findText = ""
             controller.clearFindInPage()
         }
     }
@@ -213,6 +218,7 @@ fun EShopWebViewHost(
         when {
             findExpanded -> {
                 findExpanded = false
+                findText = ""
                 controller.clearFindInPage()
             }
             searchExpanded -> {
@@ -392,9 +398,11 @@ fun EShopWebViewHost(
                     selectedCurrency = selectedCurrency,
                     searchExpanded = searchExpanded,
                     findExpanded = findExpanded,
+                    findText = findText,
                     onSearchExpandedChange = { expanded ->
                         if (expanded && findExpanded) {
                             findExpanded = false
+                            findText = ""
                             controller.clearFindInPage()
                         }
                         searchExpanded = expanded
@@ -405,11 +413,15 @@ fun EShopWebViewHost(
                             searchExpanded = false
                             controller.showHeader()
                         } else {
+                            findText = ""
                             controller.clearFindInPage()
                         }
                         findExpanded = expanded
                     },
-                    onFindQueryChange = { query -> controller.findInPage(query) },
+                    onFindQueryChange = { query ->
+                        findText = query
+                        controller.findInPage(query)
+                    },
                     onFindNext = { forward -> controller.findNextMatch(forward) },
                     onBack = { controller.goBack() },
                     onForward = { controller.goForward() },
@@ -423,7 +435,6 @@ fun EShopWebViewHost(
                     onCurrencyClick = onCurrencyChipClick,
                     onOpenTools = { showToolsSheet = true },
                     onOpenCalculator = { showCalculatorSheet = true },
-                    onToggleDesktopMode = { controller.toggleDesktopMode() },
                     onOpenInCustomTab = {
                         controller.openCurrentInCustomTab(toolbarColorArgb, isDarkTheme)
                     },
@@ -543,8 +554,18 @@ fun EShopWebViewHost(
                     onOpenEditor = {
                         onOpenCollectionEditor(cleanCurrentTitle, uiState.currentUrl, matchingGame, null)
                     },
-                    onOpenCalculator = { showCalculatorSheet = true },
-                    onShare = { onSharePageClick(cleanCurrentTitle, uiState.currentUrl) }
+                    onQuickSave = {
+                        onQuickAddToCollection(cleanCurrentTitle, uiState.currentUrl)
+                    },
+                    onCycleStatus = {
+                        matchingGame?.let { onCycleGameStatus(it) }
+                    },
+                    onFindRegion = {
+                        searchExpanded = false
+                        findExpanded = true
+                        controller.showHeader()
+                    },
+                    onOpenCalculator = { showCalculatorSheet = true }
                 )
             }
 
@@ -563,10 +584,14 @@ fun EShopWebViewHost(
     }
 
     if (showToolsSheet) {
+        val sessionHistory = remember(showToolsSheet, uiState.currentUrl) {
+            controller.getSessionHistory()
+        }
         EShopQuickToolsSheet(
             uiState = uiState,
             selectedCurrency = selectedCurrency,
             plannedCollectionGames = plannedCollectionGames,
+            sessionHistory = sessionHistory,
             blockedTrackerCount = blockedTrackerCount,
             onDismiss = { showToolsSheet = false },
             onOpenInCustomTab = {
@@ -577,8 +602,15 @@ fun EShopWebViewHost(
                 findExpanded = true
                 controller.showHeader()
             },
+            onJumpToRegion = { regionQuery ->
+                searchExpanded = false
+                findExpanded = true
+                findText = regionQuery
+                controller.showHeader()
+                controller.findInPage(regionQuery)
+            },
             onOpenCalculator = { showCalculatorSheet = true },
-            onToggleDesktopMode = { controller.toggleDesktopMode() },
+            onSelectCurrency = onSelectCurrency,
             onSelectTextZoom = { zoom -> controller.setTextZoomPercent(zoom) },
             onOpenCollectionGameUrl = { url -> controller.openUrl(url, selectedCurrency) }
         )
@@ -674,6 +706,7 @@ private fun EShopIntegratedHeader(
     selectedCurrency: SupportedCurrency,
     searchExpanded: Boolean,
     findExpanded: Boolean,
+    findText: String,
     onSearchExpandedChange: (Boolean) -> Unit,
     onFindExpandedChange: (Boolean) -> Unit,
     onFindQueryChange: (String) -> Unit,
@@ -687,7 +720,6 @@ private fun EShopIntegratedHeader(
     onCurrencyClick: () -> Unit,
     onOpenTools: () -> Unit,
     onOpenCalculator: () -> Unit,
-    onToggleDesktopMode: () -> Unit,
     onOpenInCustomTab: () -> Unit,
     onSaveCurrentPage: () -> Unit,
     onSharePage: () -> Unit,
@@ -697,7 +729,6 @@ private fun EShopIntegratedHeader(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var searchText by rememberSaveable { mutableStateOf("") }
-    var findText by rememberSaveable { mutableStateOf("") }
     val keyboardController = LocalSoftwareKeyboardController.current
 
     val headerMode = when {
@@ -810,86 +841,128 @@ private fun EShopIntegratedHeader(
                     }
 
                     2 -> {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = findText,
-                                onValueChange = { updated ->
-                                    findText = updated
-                                    onFindQueryChange(updated)
-                                },
-                                placeholder = { Text(stringResource(R.string.webview_find_placeholder)) },
-                                leadingIcon = {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = findText,
+                                    onValueChange = { updated ->
+                                        onFindQueryChange(updated)
+                                    },
+                                    placeholder = { Text(stringResource(R.string.webview_find_placeholder)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.FindInPage,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        if (findText.isNotBlank()) {
+                                            Text(
+                                                text = "${uiState.findActiveMatchIndex}/${uiState.findTotalMatches}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.padding(end = 8.dp)
+                                            )
+                                        }
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(
+                                        onSearch = {
+                                            onFindNext(true)
+                                            keyboardController?.hide()
+                                        }
+                                    ),
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("webview_find_in_page_input")
+                                )
+                                IconButton(
+                                    onClick = { onFindNext(false) },
+                                    enabled = uiState.findTotalMatches > 0,
+                                    modifier = Modifier.testTag("webview_find_prev_button")
+                                ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.FindInPage,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary
+                                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                                        contentDescription = stringResource(R.string.webview_find_prev_desc)
                                     )
-                                },
-                                trailingIcon = {
-                                    if (findText.isNotBlank()) {
+                                }
+                                IconButton(
+                                    onClick = { onFindNext(true) },
+                                    enabled = uiState.findTotalMatches > 0,
+                                    modifier = Modifier.testTag("webview_find_next_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = stringResource(R.string.webview_find_next_desc)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        onFindExpandedChange(false)
+                                        keyboardController?.hide()
+                                    },
+                                    modifier = Modifier.testTag("webview_find_close_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.action_cancel)
+                                    )
+                                }
+                            }
+                            // 1-Tap Country Quick-Jump Chips inside Find-in-Page
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                items(
+                                    items = ESHOP_QUICK_JUMP_REGIONS,
+                                    key = { it.second }
+                                ) { (displayLabel, englishQuery) ->
+                                    val selected = findText.equals(englishQuery, ignoreCase = true)
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainer
+                                        },
+                                        border = if (selected) null else BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable {
+                                                onFindQueryChange(englishQuery)
+                                                keyboardController?.hide()
+                                            }
+                                            .testTag("webview_find_region_${englishQuery.lowercase().replace(' ', '_')}")
+                                    ) {
                                         Text(
-                                            text = "${uiState.findActiveMatchIndex}/${uiState.findTotalMatches}",
+                                            text = displayLabel,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.secondary,
-                                            modifier = Modifier.padding(end = 8.dp)
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.onSecondary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                         )
                                     }
-                                },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(
-                                    onSearch = {
-                                        onFindNext(true)
-                                        keyboardController?.hide()
-                                    }
-                                ),
-                                shape = RoundedCornerShape(16.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("webview_find_in_page_input")
-                            )
-                            IconButton(
-                                onClick = { onFindNext(false) },
-                                enabled = uiState.findTotalMatches > 0,
-                                modifier = Modifier.testTag("webview_find_prev_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowUp,
-                                    contentDescription = stringResource(R.string.webview_find_prev_desc)
-                                )
-                            }
-                            IconButton(
-                                onClick = { onFindNext(true) },
-                                enabled = uiState.findTotalMatches > 0,
-                                modifier = Modifier.testTag("webview_find_next_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = stringResource(R.string.webview_find_next_desc)
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    findText = ""
-                                    onFindExpandedChange(false)
-                                    keyboardController?.hide()
-                                },
-                                modifier = Modifier.testTag("webview_find_close_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = stringResource(R.string.action_cancel)
-                                )
+                                }
                             }
                         }
                     }
@@ -943,7 +1016,7 @@ private fun EShopIntegratedHeader(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = if (uiState.isDesktopMode) "$contextLabel · Masaüstü" else contextLabel,
+                                            text = contextLabel,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.secondary,
                                             maxLines = 1,
@@ -976,7 +1049,7 @@ private fun EShopIntegratedHeader(
                                 Icon(
                                     imageVector = Icons.Rounded.Tune,
                                     contentDescription = stringResource(R.string.webview_tools_button_desc),
-                                    tint = if (uiState.isDesktopMode || uiState.textZoomPercent != 100) {
+                                    tint = if (uiState.textZoomPercent != 100) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.onSurface
@@ -1045,16 +1118,6 @@ private fun EShopIntegratedHeader(
                                         onClick = {
                                             menuExpanded = false
                                             onOpenCalculator()
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.eshop_tools_desktop_mode)) },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.DesktopWindows, contentDescription = null)
-                                        },
-                                        onClick = {
-                                            menuExpanded = false
-                                            onToggleDesktopMode()
                                         }
                                     )
                                     HorizontalDivider()
@@ -1293,12 +1356,14 @@ private fun FloatingGameCompanionHud(
     matchingGame: CollectionGame?,
     selectedCurrency: SupportedCurrency,
     onOpenEditor: () -> Unit,
-    onOpenCalculator: () -> Unit,
-    onShare: () -> Unit
+    onQuickSave: () -> Unit,
+    onCycleStatus: () -> Unit,
+    onFindRegion: () -> Unit,
+    onOpenCalculator: () -> Unit
 ) {
     val isInCollection = matchingGame != null
     val hasSavedDetails = matchingGame != null &&
-        (matchingGame.notedPrice != null || matchingGame.targetBudget != null || !matchingGame.storeRegion.isNullOrBlank())
+        (matchingGame.notedPrice != null || matchingGame.targetBudget != null)
 
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -1367,20 +1432,13 @@ private fun FloatingGameCompanionHud(
                             }
                         )
                     }
-                    matchingGame.storeRegion?.takeIf { it.isNotBlank() }?.let { region ->
-                        StatusPill(
-                            label = region,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            contentColor = MaterialTheme.colorScheme.secondary
-                        )
-                    }
                 }
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Button(
                     onClick = onOpenEditor,
@@ -1397,7 +1455,7 @@ private fun FloatingGameCompanionHud(
                             MaterialTheme.colorScheme.onPrimary
                         }
                     ),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("webview_hud_add_collection_button")
@@ -1407,7 +1465,7 @@ private fun FloatingGameCompanionHud(
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = if (matchingGame != null) {
                             stringResource(
@@ -1423,6 +1481,41 @@ private fun FloatingGameCompanionHud(
                     )
                 }
 
+                if (isInCollection) {
+                    IconButton(
+                        onClick = onCycleStatus,
+                        modifier = Modifier.testTag("webview_hud_cycle_status_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapHoriz,
+                            contentDescription = stringResource(R.string.webview_hud_cycle_status_desc),
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                } else {
+                    IconButton(
+                        onClick = onQuickSave,
+                        modifier = Modifier.testTag("webview_hud_quick_save_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = stringResource(R.string.webview_hud_quick_save_desc),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onFindRegion,
+                    modifier = Modifier.testTag("webview_hud_find_region_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FindInPage,
+                        contentDescription = stringResource(R.string.webview_hud_find_region_desc),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
                 IconButton(
                     onClick = onOpenCalculator,
                     modifier = Modifier.testTag("webview_hud_calculator_button")
@@ -1431,17 +1524,6 @@ private fun FloatingGameCompanionHud(
                         imageVector = Icons.Rounded.Calculate,
                         contentDescription = stringResource(R.string.webview_hud_calculator_desc),
                         tint = MaterialTheme.colorScheme.tertiary
-                    )
-                }
-
-                IconButton(
-                    onClick = onShare,
-                    modifier = Modifier.testTag("webview_hud_share_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Share,
-                        contentDescription = stringResource(R.string.webview_share_page),
-                        tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }

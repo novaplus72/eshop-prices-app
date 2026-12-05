@@ -354,6 +354,83 @@ class ExampleUnitTest {
         }
     }
 
+    @Test
+    fun optInPriceTrackingRecordsHistorySnapshotsAndBatchOperations() = runTest {
+        val dao = FakeCollectionGameDao()
+        val repo = GameCollectionRepository(dao)
+
+        val hadesId = repo.addGame(
+            title = "Hades",
+            rawUrl = "https://eshop-prices.com/games/123-hades?currency=TRY",
+            status = GameCollectionStatus.WAITING_DEAL,
+            notedPrice = 200.0,
+            targetBudget = 160.0,
+            isPriceTracked = true
+        )
+        val celesteId = repo.addGame(
+            title = "Celeste",
+            rawUrl = "https://eshop-prices.com/games/456-celeste?currency=TRY",
+            status = GameCollectionStatus.TO_BUY,
+            notedPrice = 120.0,
+            targetBudget = 100.0,
+            isPriceTracked = false
+        )
+
+        var hades = repo.games.first().first { it.id == hadesId }
+        assertTrue(hades.isPriceTracked)
+        assertEquals(1, hades.priceHistory.size)
+        assertFalse(hades.isTargetHit)
+
+        // Update price down from 200 -> 150 (under 160 budget)
+        repo.updateGame(
+            existing = hades,
+            title = hades.title,
+            rawUrl = hades.url,
+            status = hades.status,
+            notedPrice = 150.0,
+            targetBudget = hades.targetBudget,
+            currencyCode = hades.currencyCode,
+            storeRegion = hades.storeRegion,
+            rating = hades.rating,
+            rawNotes = hades.notes
+        )
+        hades = repo.games.first().first { it.id == hadesId }
+        assertEquals(2, hades.priceHistory.size)
+        assertEquals(150.0, hades.lowestRecordedPrice ?: 0.0, 0.001)
+        assertEquals(200.0, hades.highestRecordedPrice ?: 0.0, 0.001)
+        assertEquals(-25, hades.latestPriceDeltaPercent)
+        assertTrue(hades.isTargetHit)
+
+        // Duplicate identical price should not add redundant snapshot
+        repo.updateGame(
+            existing = hades,
+            title = hades.title,
+            rawUrl = hades.url,
+            status = hades.status,
+            notedPrice = 150.0,
+            targetBudget = hades.targetBudget,
+            currencyCode = hades.currencyCode,
+            storeRegion = hades.storeRegion,
+            rating = hades.rating,
+            rawNotes = hades.notes
+        )
+        assertEquals(2, repo.games.first().first { it.id == hadesId }.priceHistory.size)
+
+        val summary = CollectionSummary.fromGames(repo.games.first())
+        assertEquals(1, summary.trackedCount)
+        assertEquals(1, summary.targetHitTrackedCount)
+
+        // Batch track + batch status + batch delete
+        repo.setPriceTrackedBatch(setOf(celesteId), true)
+        assertTrue(repo.games.first().first { it.id == celesteId }.isPriceTracked)
+
+        repo.updateStatusBatch(setOf(hadesId, celesteId), GameCollectionStatus.PLAYING)
+        assertTrue(repo.games.first().all { it.status == GameCollectionStatus.PLAYING })
+
+        repo.removeGamesBatch(setOf(celesteId))
+        assertEquals(1, repo.games.first().size)
+    }
+
     private class FakeCollectionGameDao : CollectionGameDao {
         private val items = MutableStateFlow<List<CollectionGameEntity>>(emptyList())
         private var nextId = 1L
@@ -386,6 +463,31 @@ class ExampleUnitTest {
             items.value = items.value.map {
                 if (it.id == id) it.copy(isPinned = pinned, updatedAt = updatedAt) else it
             }
+        }
+
+        override suspend fun setPriceTracked(id: Long, tracked: Boolean, updatedAt: Long) {
+            items.value = items.value.map {
+                if (it.id == id) it.copy(isPriceTracked = tracked, updatedAt = updatedAt) else it
+            }
+        }
+
+        override suspend fun setPriceTrackedForIds(ids: List<Long>, tracked: Boolean, updatedAt: Long) {
+            val idSet = ids.toSet()
+            items.value = items.value.map {
+                if (it.id in idSet) it.copy(isPriceTracked = tracked, updatedAt = updatedAt) else it
+            }
+        }
+
+        override suspend fun updateStatusForIds(ids: List<Long>, status: String, updatedAt: Long) {
+            val idSet = ids.toSet()
+            items.value = items.value.map {
+                if (it.id in idSet) it.copy(status = status, updatedAt = updatedAt) else it
+            }
+        }
+
+        override suspend fun deleteByIds(ids: List<Long>) {
+            val idSet = ids.toSet()
+            items.value = items.value.filterNot { it.id in idSet }
         }
 
         override suspend fun deleteById(id: Long) {

@@ -30,15 +30,11 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.LocalOffer
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.SportsEsports
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -69,8 +65,6 @@ import com.example.data.GameCollectionRepository
 import com.example.domain.GameCollectionStatus
 import com.example.domain.SupportedCurrency
 import com.example.domain.UrlSafetyValidator
-
-private val QUICK_STORE_REGIONS = listOf("Japonya", "Polonya", "Arjantin", "ABD", "Güney Afrika", "Avrupa")
 
 @StringRes
 fun GameCollectionStatus.labelRes(): Int = when (this) {
@@ -108,7 +102,7 @@ fun RadarAppLogo(
         color = Color(0xFF0A0C14)
     ) {
         Image(
-            painter = painterResource(id = R.drawable.img_eshop_radar_icon_1795713333621),
+            painter = painterResource(id = R.drawable.eshop_radar_vibrant_icon),
             contentDescription = stringResource(R.string.app_name),
             contentScale = ContentScale.Crop,
             modifier = Modifier.clip(RoundedCornerShape((sizeDp * 0.3f).dp))
@@ -244,9 +238,7 @@ fun CollectionGameDialog(
     initialStatus: GameCollectionStatus = GameCollectionStatus.TO_BUY,
     initialNotedPrice: Double? = null,
     initialTargetBudget: Double? = null,
-    initialStoreRegion: String = "",
-    initialRating: Int? = null,
-    initialNotes: String = "",
+    initialIsPriceTracked: Boolean = false,
     currency: SupportedCurrency = SupportedCurrency.TRY,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)? = null,
@@ -256,9 +248,7 @@ fun CollectionGameDialog(
         status: GameCollectionStatus,
         notedPrice: Double?,
         targetBudget: Double?,
-        storeRegion: String?,
-        rating: Int?,
-        notes: String?
+        isPriceTracked: Boolean
     ) -> Unit
 ) {
     var title by rememberSaveable { mutableStateOf(initialTitle) }
@@ -270,9 +260,7 @@ fun CollectionGameDialog(
     var targetBudgetText by rememberSaveable {
         mutableStateOf(initialTargetBudget?.let { GameCollectionRepository.formatAmount(it) } ?: "")
     }
-    var storeRegion by rememberSaveable { mutableStateOf(initialStoreRegion) }
-    var rating by rememberSaveable { mutableStateOf(initialRating ?: 0) }
-    var notes by rememberSaveable { mutableStateOf(initialNotes) }
+    var isPriceTracked by rememberSaveable { mutableStateOf(initialIsPriceTracked) }
 
     var showNameError by rememberSaveable { mutableStateOf(false) }
     var showUrlError by rememberSaveable { mutableStateOf(false) }
@@ -406,30 +394,6 @@ fun CollectionGameDialog(
                 }
 
                 OutlinedTextField(
-                    value = storeRegion,
-                    onValueChange = { storeRegion = it },
-                    label = { Text(stringResource(R.string.collection_field_region_label)) },
-                    placeholder = { Text(stringResource(R.string.collection_field_region_placeholder)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("collection_region_input")
-                )
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    QUICK_STORE_REGIONS.forEach { preset ->
-                        AssistChip(
-                            onClick = { storeRegion = preset },
-                            label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
-                }
-
-                OutlinedTextField(
                     value = url,
                     onValueChange = {
                         url = it
@@ -448,48 +412,44 @@ fun CollectionGameDialog(
                         .testTag("collection_url_input")
                 )
 
-                // Optional 1-5 Star Personal Rating
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = stringResource(R.string.collection_field_rating_label),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        for (star in 1..5) {
-                            val active = star <= rating
-                            IconButton(
-                                onClick = { rating = if (rating == star) 0 else star },
-                                modifier = Modifier.testTag("collection_rating_star_$star")
-                            ) {
-                                Icon(
-                                    imageVector = if (active) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                                    contentDescription = "$star / 5",
-                                    tint = if (active) {
-                                        MaterialTheme.colorScheme.tertiary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text(stringResource(R.string.collection_field_notes_label)) },
-                    placeholder = { Text(stringResource(R.string.collection_field_notes_placeholder)) },
-                    maxLines = 2,
+                Surface(
                     shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isPriceTracked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("collection_notes_input")
-                )
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { isPriceTracked = !isPriceTracked }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.collection_track_switch_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.collection_track_switch_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        androidx.compose.material3.Switch(
+                            checked = isPriceTracked,
+                            onCheckedChange = { isPriceTracked = it },
+                            modifier = Modifier.testTag("collection_dialog_track_switch")
+                        )
+                    }
+                }
 
                 if (isEditMode && onDelete != null) {
                     TextButton(
@@ -524,9 +484,7 @@ fun CollectionGameDialog(
                             selectedStatus,
                             UrlSafetyValidator.parseOptionalTargetPrice(notedPriceText),
                             UrlSafetyValidator.parseOptionalTargetPrice(targetBudgetText),
-                            storeRegion.trim().ifEmpty { null },
-                            rating.takeIf { it in 1..5 },
-                            notes.trim().ifEmpty { null }
+                            isPriceTracked
                         )
                     }
                 },
@@ -544,6 +502,114 @@ fun CollectionGameDialog(
             TextButton(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("collection_cancel_button")
+            ) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+fun QuickPriceUpdateDialog(
+    gameTitle: String,
+    initialNotedPrice: Double?,
+    initialTargetBudget: Double?,
+    currencyCode: String,
+    onDismiss: () -> Unit,
+    onSave: (notedPrice: Double?, targetBudget: Double?) -> Unit
+) {
+    var notedPriceText by rememberSaveable {
+        mutableStateOf(initialNotedPrice?.let { GameCollectionRepository.formatAmount(it) } ?: "")
+    }
+    var targetBudgetText by rememberSaveable {
+        mutableStateOf(initialTargetBudget?.let { GameCollectionRepository.formatAmount(it) } ?: "")
+    }
+    var showNotedError by rememberSaveable { mutableStateOf(false) }
+    var showBudgetError by rememberSaveable { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.collection_quick_price_title),
+                    style = MaterialTheme.typography.titleLarge
+                )
+                Text(
+                    text = gameTitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = notedPriceText,
+                    onValueChange = {
+                        notedPriceText = it
+                        if (showNotedError) showNotedError = false
+                    },
+                    label = { Text(stringResource(R.string.collection_field_noted_price_label, currencyCode)) },
+                    placeholder = { Text(stringResource(R.string.collection_field_noted_price_placeholder)) },
+                    singleLine = true,
+                    isError = showNotedError,
+                    supportingText = if (showNotedError) {
+                        { Text(stringResource(R.string.collection_error_amount_invalid)) }
+                    } else null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quick_price_noted_input")
+                )
+                OutlinedTextField(
+                    value = targetBudgetText,
+                    onValueChange = {
+                        targetBudgetText = it
+                        if (showBudgetError) showBudgetError = false
+                    },
+                    label = { Text(stringResource(R.string.collection_field_target_budget_label, currencyCode)) },
+                    placeholder = { Text(stringResource(R.string.collection_field_target_budget_placeholder)) },
+                    singleLine = true,
+                    isError = showBudgetError,
+                    supportingText = if (showBudgetError) {
+                        { Text(stringResource(R.string.collection_error_amount_invalid)) }
+                    } else null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quick_price_budget_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val validNoted = UrlSafetyValidator.isValidOptionalTargetPrice(notedPriceText)
+                    val validBudget = UrlSafetyValidator.isValidOptionalTargetPrice(targetBudgetText)
+                    showNotedError = !validNoted
+                    showBudgetError = !validBudget
+                    if (validNoted && validBudget) {
+                        onSave(
+                            UrlSafetyValidator.parseOptionalTargetPrice(notedPriceText),
+                            UrlSafetyValidator.parseOptionalTargetPrice(targetBudgetText)
+                        )
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("quick_price_save_button")
+            ) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("quick_price_cancel_button")
             ) {
                 Text(stringResource(R.string.action_cancel))
             }

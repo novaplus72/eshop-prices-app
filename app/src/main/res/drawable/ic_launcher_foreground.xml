@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/img_eshop_radar_icon_1795713333621"
+        android:drawable="@drawable/eshop_radar_vibrant_icon"
         android:gravity="center" />
 </layer-list>

@@ -24,9 +24,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Calculate
-import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.FindInPage
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Percent
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
@@ -42,7 +43,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -70,6 +70,38 @@ import com.example.domain.SupportedCurrency
 import com.example.ui.components.StatusPill
 import com.example.ui.components.labelRes
 import com.example.ui.theme.EShopRadarThemeTokens
+
+data class EShopSessionHistoryEntry(
+    val title: String,
+    val url: String,
+    val isCurrent: Boolean
+)
+
+/**
+ * Popular Nintendo eShop regions for 1-tap Find-in-Page jumping on eshop-prices.com.
+ * Left = Turkish display label, Right = exact English country name on eshop-prices.com.
+ */
+val ESHOP_QUICK_JUMP_REGIONS: List<Pair<String, String>> = listOf(
+    "Japonya" to "Japan",
+    "Polonya" to "Poland",
+    "Meksika" to "Mexico",
+    "G. Afrika" to "South Africa",
+    "ABD" to "United States",
+    "Brezilya" to "Brazil",
+    "Kolombiya" to "Colombia",
+    "Hong Kong" to "Hong Kong",
+    "Norveç" to "Norway"
+)
+
+private val QUICK_TOOL_CURRENCIES: List<SupportedCurrency> = listOf(
+    SupportedCurrency.TRY,
+    SupportedCurrency.USD,
+    SupportedCurrency.EUR,
+    SupportedCurrency.JPY,
+    SupportedCurrency.PLN,
+    SupportedCurrency.MXN,
+    SupportedCurrency.GBP
+)
 
 /**
  * Appears smoothly below the eShop header ONLY when Cloudflare Turnstile verification is active.
@@ -169,12 +201,14 @@ fun EShopQuickToolsSheet(
     uiState: EShopWebViewUiState,
     selectedCurrency: SupportedCurrency,
     plannedCollectionGames: List<CollectionGame>,
+    sessionHistory: List<EShopSessionHistoryEntry>,
     blockedTrackerCount: Int,
     onDismiss: () -> Unit,
     onOpenInCustomTab: () -> Unit,
     onOpenFindInPage: () -> Unit,
+    onJumpToRegion: (String) -> Unit,
     onOpenCalculator: () -> Unit,
-    onToggleDesktopMode: () -> Unit,
+    onSelectCurrency: (SupportedCurrency) -> Unit,
     onSelectTextZoom: (Int) -> Unit,
     onOpenCollectionGameUrl: (String) -> Unit
 ) {
@@ -345,54 +379,123 @@ fun EShopQuickToolsSheet(
                 }
             }
 
-            // Desktop mode toggle + Text Zoom selector
+            // Quick Country Price Jump Chips (1-tap jump inside eShop-Prices table)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Public,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.eshop_tools_quick_regions_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp)
+                ) {
+                    items(ESHOP_QUICK_JUMP_REGIONS) { (displayLabel, englishQuery) ->
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    onDismiss()
+                                    onJumpToRegion(englishQuery)
+                                }
+                                .testTag("eshop_tools_jump_region_${englishQuery.lowercase().replace(' ', '_')}")
+                        ) {
+                            Text(
+                                text = displayLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Quick Currency Switch Strip
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Payments,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.eshop_tools_currency_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp)
+                ) {
+                    items(QUICK_TOOL_CURRENCIES) { currency ->
+                        val active = currency == selectedCurrency
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (active) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            border = if (active) null else BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onSelectCurrency(currency)
+                                    onDismiss()
+                                }
+                                .testTag("eshop_tools_currency_${currency.code}")
+                        ) {
+                            Text(
+                                text = "${currency.code} ${currency.symbol}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Text Zoom selector
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DesktopWindows,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.eshop_tools_desktop_mode),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = stringResource(R.string.eshop_tools_desktop_mode_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = uiState.isDesktopMode,
-                            onCheckedChange = { onToggleDesktopMode() },
-                            modifier = Modifier.testTag("eshop_tools_desktop_switch")
-                        )
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -448,7 +551,6 @@ fun EShopQuickToolsSheet(
                                 }
                             }
                         }
-                    }
                 }
             }
 
@@ -477,6 +579,70 @@ fun EShopQuickToolsSheet(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            // Current Session Visited Pages Quick-Jump
+            val otherSessionPages = remember(sessionHistory) {
+                sessionHistory.filterNot { it.isCurrent }
+            }
+            if (otherSessionPages.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.eshop_tools_session_history_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    otherSessionPages.take(4).forEach { entry ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    onDismiss()
+                                    onOpenCollectionGameUrl(entry.url)
+                                }
+                                .testTag("eshop_tools_session_history_item")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = entry.title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // Mini Planned Collection Quick-Reference while browsing eShop-Prices

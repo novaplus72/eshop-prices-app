@@ -30,6 +30,18 @@ interface CollectionGameDao {
     @Query("UPDATE collection_games SET is_pinned = :pinned, updated_at = :updatedAt WHERE id = :id")
     suspend fun setPinned(id: Long, pinned: Boolean, updatedAt: Long)
 
+    @Query("UPDATE collection_games SET is_price_tracked = :tracked, updated_at = :updatedAt WHERE id = :id")
+    suspend fun setPriceTracked(id: Long, tracked: Boolean, updatedAt: Long)
+
+    @Query("UPDATE collection_games SET is_price_tracked = :tracked, updated_at = :updatedAt WHERE id IN (:ids)")
+    suspend fun setPriceTrackedForIds(ids: List<Long>, tracked: Boolean, updatedAt: Long)
+
+    @Query("UPDATE collection_games SET status = :status, updated_at = :updatedAt WHERE id IN (:ids)")
+    suspend fun updateStatusForIds(ids: List<Long>, status: String, updatedAt: Long)
+
+    @Query("DELETE FROM collection_games WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
     @Query("DELETE FROM collection_games WHERE id = :id")
     suspend fun deleteById(id: Long)
 }

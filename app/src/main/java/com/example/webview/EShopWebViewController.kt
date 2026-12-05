@@ -94,7 +94,6 @@ class EShopWebViewController(
     private var adTrackerBlockerEnabled: Boolean = true
 
     private var webView: WebView? = null
-    private var defaultWebViewUserAgent: String? = null
     private var webViewBackgroundColorArgb: Int? = null
     private var hasInitializedInitialUrl = false
     private var lastLoadedCurrency: SupportedCurrency? = null
@@ -262,11 +261,7 @@ class EShopWebViewController(
             textZoom = _uiState.value.textZoomPercent.coerceIn(75, 150)
             // Keep the genuine WebView User-Agent unmodified so HTTP User-Agent, Sec-CH-UA
             // client hints, and navigator.userAgentData remain 100% consistent for Cloudflare Turnstile.
-            val genuineUa = EShopSessionBridge.recordAuthenticWebViewUserAgent(userAgentString)
-            defaultWebViewUserAgent = genuineUa
-            if (_uiState.value.isDesktopMode) {
-                userAgentString = EShopSessionBridge.buildDesktopUserAgent(genuineUa)
-            }
+            EShopSessionBridge.recordAuthenticWebViewUserAgent(userAgentString)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 safeBrowsingEnabled = true
             }
@@ -757,21 +752,6 @@ class EShopWebViewController(
         }
     }
 
-    fun toggleDesktopMode() {
-        val nextDesktop = !_uiState.value.isDesktopMode
-        _uiState.update { it.copy(isDesktopMode = nextDesktop) }
-        val view = webView ?: return
-        val baseUa = defaultWebViewUserAgent ?: view.settings.userAgentString
-        view.settings.userAgentString = if (nextDesktop) {
-            EShopSessionBridge.buildDesktopUserAgent(baseUa)
-        } else {
-            baseUa
-        }
-        view.settings.useWideViewPort = true
-        view.settings.loadWithOverviewMode = true
-        view.reload()
-    }
-
     fun setTextZoomPercent(percent: Int) {
         val clamped = percent.coerceIn(75, 150)
         _uiState.update { it.copy(textZoomPercent = clamped) }
@@ -797,6 +777,40 @@ class EShopWebViewController(
         _uiState.update {
             it.copy(findActiveMatchIndex = 0, findTotalMatches = 0)
         }
+    }
+
+    /**
+     * Reads the native Chromium back/forward navigation stack for this session
+     * so users can hop quickly between recently compared eShop pages.
+     */
+    fun getSessionHistory(maxItems: Int = 6): List<EShopSessionHistoryEntry> {
+        val list = runCatching { webView?.copyBackForwardList() }.getOrNull() ?: return emptyList()
+        if (list.size == 0) return emptyList()
+        val currentIdx = list.currentIndex
+        val seenUrls = LinkedHashSet<String>()
+        val results = mutableListOf<EShopSessionHistoryEntry>()
+        for (i in list.size - 1 downTo 0) {
+            val item = list.getItemAtIndex(i) ?: continue
+            val url = item.url?.trim().orEmpty()
+            if (url.isEmpty() || !UrlSafetyValidator.isTrustedEShopUrl(url)) continue
+            val rawTitle = item.title?.trim().orEmpty()
+            if (EShopSessionBridge.isCloudflareChallengePage(url, rawTitle)) continue
+            if (!seenUrls.add(url)) continue
+            val cleanTitle = rawTitle
+                .replace(" - eShop-Prices", "", ignoreCase = true)
+                .replace(" | eShop-Prices", "", ignoreCase = true)
+                .trim()
+                .ifBlank { UrlSafetyValidator.extractEShopGameSlug(url)?.replace('-', ' ') ?: "eShop-Prices" }
+            results.add(
+                EShopSessionHistoryEntry(
+                    title = cleanTitle,
+                    url = url,
+                    isCurrent = i == currentIdx
+                )
+            )
+            if (results.size >= maxItems) break
+        }
+        return results
     }
 
     fun openCurrentInCustomTab(toolbarColorArgb: Int, isDarkTheme: Boolean): Boolean {

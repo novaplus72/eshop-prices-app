@@ -6,6 +6,7 @@ import com.example.database.RecentlyViewedDao
 import com.example.database.RecentlyViewedEntity
 import com.example.domain.CollectionGame
 import com.example.domain.GameCollectionStatus
+import com.example.domain.PriceSnapshot
 import com.example.domain.RecentlyViewedItem
 import com.example.domain.SupportedCurrency
 import com.example.domain.UrlSafetyValidator
@@ -32,7 +33,9 @@ class GameCollectionRepository(
         storeRegion: String? = null,
         rating: Int? = null,
         rawNotes: String? = null,
-        isPinned: Boolean = false
+        isPinned: Boolean = false,
+        isPriceTracked: Boolean = false,
+        initialPriceHistory: List<PriceSnapshot> = emptyList()
     ): Long {
         val cleanTitle = title.trim().take(180)
         require(cleanTitle.isNotEmpty()) { "Oyun adı boş olamaz" }
@@ -45,8 +48,15 @@ class GameCollectionRepository(
         val safeNotedPrice = notedPrice?.takeIf { it.isFinite() && it > 0.0 }
         val safeTargetBudget = targetBudget?.takeIf { it.isFinite() && it > 0.0 }
         val safeRating = rating?.takeIf { it in 1..5 }
+        val safeCurrency = SupportedCurrency.fromCode(currencyCode).code
         val slug = UrlSafetyValidator.extractEShopGameSlug(normalizedUrl)
         val now = System.currentTimeMillis()
+        val history = appendSnapshotIfChanged(
+            existingHistory = initialPriceHistory,
+            newPrice = safeNotedPrice,
+            currencyCode = safeCurrency,
+            recordedAt = now
+        )
 
         return collectionGameDao.insertGame(
             CollectionGameEntity(
@@ -56,11 +66,13 @@ class GameCollectionRepository(
                 status = status.storageKey,
                 notedPrice = safeNotedPrice,
                 targetBudget = safeTargetBudget,
-                currencyCode = SupportedCurrency.fromCode(currencyCode).code,
+                currencyCode = safeCurrency,
                 storeRegion = cleanRegion,
                 rating = safeRating,
                 notes = cleanNotes,
                 isPinned = isPinned,
+                isPriceTracked = isPriceTracked,
+                priceHistoryJson = CollectionGameEntity.encodePriceHistory(history),
                 createdAt = now,
                 updatedAt = now
             )
@@ -77,7 +89,8 @@ class GameCollectionRepository(
         currencyCode: String,
         storeRegion: String?,
         rating: Int?,
-        rawNotes: String?
+        rawNotes: String?,
+        isPriceTracked: Boolean = existing.isPriceTracked
     ) {
         val cleanTitle = title.trim().take(180)
         require(cleanTitle.isNotEmpty()) { "Oyun adı boş olamaz" }
@@ -90,7 +103,15 @@ class GameCollectionRepository(
         val safeNotedPrice = notedPrice?.takeIf { it.isFinite() && it > 0.0 }
         val safeTargetBudget = targetBudget?.takeIf { it.isFinite() && it > 0.0 }
         val safeRating = rating?.takeIf { it in 1..5 }
+        val safeCurrency = SupportedCurrency.fromCode(currencyCode).code
         val slug = UrlSafetyValidator.extractEShopGameSlug(normalizedUrl)
+        val now = System.currentTimeMillis()
+        val updatedHistory = appendSnapshotIfChanged(
+            existingHistory = existing.priceHistory,
+            newPrice = safeNotedPrice,
+            currencyCode = safeCurrency,
+            recordedAt = now
+        )
 
         collectionGameDao.updateGame(
             CollectionGameEntity.fromDomain(
@@ -101,11 +122,13 @@ class GameCollectionRepository(
                     status = status,
                     notedPrice = safeNotedPrice,
                     targetBudget = safeTargetBudget,
-                    currencyCode = SupportedCurrency.fromCode(currencyCode).code,
+                    currencyCode = safeCurrency,
                     storeRegion = cleanRegion,
                     rating = safeRating,
                     notes = cleanNotes,
-                    updatedAt = System.currentTimeMillis()
+                    isPriceTracked = isPriceTracked,
+                    priceHistory = updatedHistory,
+                    updatedAt = now
                 )
             )
         )
@@ -125,6 +148,37 @@ class GameCollectionRepository(
             pinned = !game.isPinned,
             updatedAt = System.currentTimeMillis()
         )
+    }
+
+    suspend fun setPriceTracked(game: CollectionGame, tracked: Boolean) {
+        collectionGameDao.setPriceTracked(
+            id = game.id,
+            tracked = tracked,
+            updatedAt = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun setPriceTrackedBatch(ids: Set<Long>, tracked: Boolean) {
+        if (ids.isEmpty()) return
+        collectionGameDao.setPriceTrackedForIds(
+            ids = ids.toList(),
+            tracked = tracked,
+            updatedAt = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun updateStatusBatch(ids: Set<Long>, newStatus: GameCollectionStatus) {
+        if (ids.isEmpty()) return
+        collectionGameDao.updateStatusForIds(
+            ids = ids.toList(),
+            status = newStatus.storageKey,
+            updatedAt = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun removeGamesBatch(ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        collectionGameDao.deleteByIds(ids.toList())
     }
 
     suspend fun restoreGame(game: CollectionGame): Long {
@@ -176,7 +230,9 @@ class GameCollectionRepository(
                 storeRegion = clean.storeRegion,
                 rating = clean.rating,
                 rawNotes = clean.notes,
-                isPinned = clean.isPinned
+                isPinned = clean.isPinned,
+                isPriceTracked = clean.isPriceTracked,
+                initialPriceHistory = clean.priceHistory
             )
             if (slug != null) existingSlugs += slug
             existingTitles += titleKey
@@ -229,6 +285,34 @@ class GameCollectionRepository(
 
     companion object {
         private val TR_LOCALE = Locale.forLanguageTag("tr-TR")
+
+        fun appendSnapshotIfChanged(
+            existingHistory: List<PriceSnapshot>,
+            newPrice: Double?,
+            currencyCode: String,
+            recordedAt: Long = System.currentTimeMillis()
+        ): List<PriceSnapshot> {
+            val cleanHistory = existingHistory
+                .filter { it.price.isFinite() && it.price > 0.0 }
+                .sortedBy { it.recordedAt }
+                .takeLast(30)
+            if (newPrice == null || !newPrice.isFinite() || newPrice <= 0.0) {
+                return cleanHistory
+            }
+            val safeCurrency = SupportedCurrency.fromCode(currencyCode).code
+            val last = cleanHistory.lastOrNull()
+            val priceUnchanged = last != null &&
+                kotlin.math.abs(last.price - newPrice) < 0.005 &&
+                last.currencyCode.equals(safeCurrency, ignoreCase = true)
+            if (priceUnchanged) {
+                return cleanHistory
+            }
+            return (cleanHistory + PriceSnapshot(
+                price = newPrice,
+                currencyCode = safeCurrency,
+                recordedAt = recordedAt
+            )).takeLast(30)
+        }
 
         fun formatAmount(amount: Double): String {
             return if (amount % 1.0 == 0.0) {

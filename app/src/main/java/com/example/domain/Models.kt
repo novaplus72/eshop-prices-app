@@ -1,5 +1,8 @@
 package com.example.domain
 
+import kotlinx.serialization.Serializable
+import kotlin.math.roundToInt
+
 /**
  * Supported application theme modes. Dark mode is the default for eShop Radar.
  */
@@ -108,6 +111,14 @@ enum class GameCollectionStatus(val storageKey: String) {
 }
 
 /**
+ * Top-level mode inside the Collection workspace.
+ */
+enum class CollectionViewMode {
+    LIBRARY,
+    PRICE_RADAR
+}
+
+/**
  * Sort orders available on the Game Collection screen.
  */
 enum class CollectionSortOrder {
@@ -115,8 +126,19 @@ enum class CollectionSortOrder {
     TITLE_AZ,
     PRICE_LOW_TO_HIGH,
     BUDGET_LOW_TO_HIGH,
+    BUDGET_PROXIMITY,
     RATING_HIGH_TO_LOW
 }
+
+/**
+ * Timestamped price observation logged for a game in the user's collection.
+ */
+@Serializable
+data class PriceSnapshot(
+    val price: Double,
+    val currencyCode: String = SupportedCurrency.TRY.code,
+    val recordedAt: Long = System.currentTimeMillis()
+)
 
 /**
  * Domain model for a game managed in the local Game Collection & Budget Planner.
@@ -134,6 +156,8 @@ data class CollectionGame(
     val rating: Int? = null,
     val notes: String? = null,
     val isPinned: Boolean = false,
+    val isPriceTracked: Boolean = false,
+    val priceHistory: List<PriceSnapshot> = emptyList(),
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
@@ -142,6 +166,50 @@ data class CollectionGame(
 
     val isWithinBudget: Boolean
         get() = notedPrice != null && targetBudget != null && notedPrice <= targetBudget
+
+    val budgetDeltaAmount: Double?
+        get() = if (notedPrice != null && targetBudget != null) notedPrice - targetBudget else null
+
+    val budgetAdvantagePercent: Int?
+        get() = if (notedPrice != null && targetBudget != null && targetBudget > 0.0 && notedPrice <= targetBudget) {
+            (((targetBudget - notedPrice) / targetBudget) * 100.0).toInt()
+        } else {
+            null
+        }
+
+    val lowestRecordedPrice: Double?
+        get() {
+            val all = buildList {
+                priceHistory.forEach { add(it.price) }
+                if (notedPrice != null) add(notedPrice)
+            }
+            return all.minOrNull()
+        }
+
+    val highestRecordedPrice: Double?
+        get() {
+            val all = buildList {
+                priceHistory.forEach { add(it.price) }
+                if (notedPrice != null) add(notedPrice)
+            }
+            return all.maxOrNull()
+        }
+
+    /**
+     * Percentage change of the latest recorded price compared to the previous snapshot.
+     * Negative values indicate a price drop (e.g. -20 = 20% cheaper).
+     */
+    val latestPriceDeltaPercent: Int?
+        get() {
+            if (priceHistory.size < 2) return null
+            val previous = priceHistory[priceHistory.size - 2].price
+            val latest = priceHistory.last().price
+            if (previous <= 0.0) return null
+            return (((latest - previous) / previous) * 100.0).roundToInt()
+        }
+
+    val isTargetHit: Boolean
+        get() = isPriceTracked && isWithinBudget
 
     val effectivePlannedCost: Double?
         get() = notedPrice ?: targetBudget
@@ -161,7 +229,9 @@ data class CollectionSummary(
     val completedCount: Int = 0,
     val plannedSpendTotal: Double = 0.0,
     val plannedItemsWithCostCount: Int = 0,
-    val withinBudgetCount: Int = 0
+    val withinBudgetCount: Int = 0,
+    val trackedCount: Int = 0,
+    val targetHitTrackedCount: Int = 0
 ) {
     companion object {
         fun fromGames(games: List<CollectionGame>): CollectionSummary {
@@ -172,6 +242,8 @@ data class CollectionSummary(
             var plannedSpend = 0.0
             var plannedCostCount = 0
             var withinBudget = 0
+            var tracked = 0
+            var targetHitTracked = 0
 
             for (game in games) {
                 when (game.status) {
@@ -190,6 +262,12 @@ data class CollectionSummary(
                         withinBudget++
                     }
                 }
+                if (game.isPriceTracked) {
+                    tracked++
+                    if (game.isWithinBudget) {
+                        targetHitTracked++
+                    }
+                }
             }
 
             return CollectionSummary(
@@ -200,7 +278,9 @@ data class CollectionSummary(
                 completedCount = completed,
                 plannedSpendTotal = plannedSpend,
                 plannedItemsWithCostCount = plannedCostCount,
-                withinBudgetCount = withinBudget
+                withinBudgetCount = withinBudget,
+                trackedCount = tracked,
+                targetHitTrackedCount = targetHitTracked
             )
         }
     }

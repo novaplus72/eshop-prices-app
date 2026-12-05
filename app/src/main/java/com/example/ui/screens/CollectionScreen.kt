@@ -1,10 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,25 +28,31 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AttachMoney
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DoubleArrow
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.TrackChanges
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -53,6 +62,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -62,6 +72,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,6 +80,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,19 +91,28 @@ import com.example.data.GameCollectionRepository
 import com.example.domain.CollectionGame
 import com.example.domain.CollectionSortOrder
 import com.example.domain.CollectionSummary
+import com.example.domain.CollectionViewMode
 import com.example.domain.GameCollectionStatus
 import com.example.domain.SupportedCurrency
 import com.example.domain.UrlSafetyValidator
 import com.example.ui.components.AppMotionSpecs
+import com.example.ui.components.CollectionBatchActionBar
+import com.example.ui.components.CollectionGameDetailBottomSheet
+import com.example.ui.components.CollectionModeSwitcher
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MonthlyBudgetDialog
+import com.example.ui.components.PriceRadarDashboardCard
+import com.example.ui.components.QuickPriceUpdateDialog
 import com.example.ui.components.StatusPill
+import com.example.ui.components.TrackedGameRadarCard
+import com.example.ui.components.TrackedGamesPickerBottomSheet
 import com.example.ui.components.icon
 import com.example.ui.components.labelRes
 import com.example.ui.components.pressScaleEffect
 import com.example.ui.theme.EShopRadarThemeTokens
 import com.example.ui.theme.radarAtmosphereBackground
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 @Composable
 fun CollectionScreen(
@@ -101,13 +122,23 @@ fun CollectionScreen(
     onOpenEditDialog: (CollectionGame) -> Unit,
     onOpenUrlInEShop: (String) -> Unit,
     onShareGame: (CollectionGame, SupportedCurrency) -> Unit,
+    onExportCollection: (String) -> Unit,
     onShowUndoRemoval: (CollectionGame) -> Unit,
     onStatusMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val coroutineScope = rememberCoroutineScope()
+    val context = LocalContext.current
     var showSortMenu by remember { mutableStateOf(false) }
     var showBudgetDialog by rememberSaveable { mutableStateOf(false) }
+    var showTrackedPickerSheet by rememberSaveable { mutableStateOf(false) }
+    var quickPriceTargetGame by remember { mutableStateOf<CollectionGame?>(null) }
+    var detailGameId by rememberSaveable { mutableStateOf<Long?>(null) }
+
+    val activeDetailGame = remember(state.allGames, detailGameId) {
+        detailGameId?.let { id -> state.allGames.firstOrNull { it.id == id } }
+    }
 
     Box(
         modifier = modifier
@@ -142,229 +173,496 @@ fun CollectionScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Box {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
-                            IconButton(
-                                onClick = { showSortMenu = true },
-                                modifier = Modifier.testTag("collection_sort_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Sort,
-                                    contentDescription = stringResource(R.string.collection_sort_desc),
-                                    tint = MaterialTheme.colorScheme.secondary
-                                )
-                            }
-                        }
-                        DropdownMenu(
-                            expanded = showSortMenu,
-                            onDismissRequest = { showSortMenu = false }
-                        ) {
-                            val options = listOf(
-                                CollectionSortOrder.RECENTLY_UPDATED to R.string.collection_sort_updated,
-                                CollectionSortOrder.TITLE_AZ to R.string.collection_sort_az,
-                                CollectionSortOrder.PRICE_LOW_TO_HIGH to R.string.collection_sort_price,
-                                CollectionSortOrder.BUDGET_LOW_TO_HIGH to R.string.collection_sort_budget,
-                                CollectionSortOrder.RATING_HIGH_TO_LOW to R.string.collection_sort_rating
-                            )
-                            options.forEach { (order, labelRes) ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = stringResource(labelRes),
-                                            color = if (state.sortOrder == order) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            }
-                                        )
-                                    },
-                                    onClick = {
-                                        viewModel.selectSortOrder(order)
-                                        showSortMenu = false
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (state.allGames.isNotEmpty() && state.viewMode == CollectionViewMode.LIBRARY) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (state.isSelectionMode) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (state.isSelectionMode) {
+                                        MaterialTheme.colorScheme.secondary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
                                     }
                                 )
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        if (state.isSelectionMode) {
+                                            viewModel.clearSelectionMode()
+                                        } else {
+                                            viewModel.enterSelectionMode()
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("collection_batch_mode_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Checklist,
+                                        contentDescription = stringResource(R.string.collection_batch_mode_desc),
+                                        tint = if (state.isSelectionMode) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (state.allGames.isNotEmpty()) {
+                            val exportEmptyMsg = stringResource(R.string.settings_export_empty)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            val exported = viewModel.buildShareableCollectionText()
+                                            if (exported.isNullOrBlank()) {
+                                                onStatusMessage(exportEmptyMsg)
+                                            } else {
+                                                onExportCollection(exported)
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("collection_export_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = stringResource(R.string.collection_export_list_desc),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+
+                        if (state.viewMode == CollectionViewMode.LIBRARY) {
+                            Box {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    IconButton(
+                                        onClick = { showSortMenu = true },
+                                        modifier = Modifier.testTag("collection_sort_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                            contentDescription = stringResource(R.string.collection_sort_desc),
+                                            tint = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = showSortMenu,
+                                    onDismissRequest = { showSortMenu = false }
+                                ) {
+                                    val options = listOf(
+                                        CollectionSortOrder.RECENTLY_UPDATED to R.string.collection_sort_updated,
+                                        CollectionSortOrder.BUDGET_PROXIMITY to R.string.collection_sort_budget_proximity,
+                                        CollectionSortOrder.TITLE_AZ to R.string.collection_sort_az,
+                                        CollectionSortOrder.PRICE_LOW_TO_HIGH to R.string.collection_sort_price,
+                                        CollectionSortOrder.BUDGET_LOW_TO_HIGH to R.string.collection_sort_budget
+                                    )
+                                    options.forEach { (order, labelRes) ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = stringResource(labelRes),
+                                                    color = if (state.sortOrder == order) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    }
+                                                )
+                                            },
+                                            onClick = {
+                                                viewModel.selectSortOrder(order)
+                                                showSortMenu = false
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Budget & Pipeline Overview Hero Card
-            item(key = "collection_dashboard") {
-                CollectionOverviewCard(
-                    summary = state.summary,
-                    currency = state.activeCurrency,
-                    monthlyBudgetLimit = state.monthlyBudgetLimit,
-                    selectedStatus = state.selectedStatusFilter,
-                    onSelectStatus = { clicked ->
-                        val next = if (state.selectedStatusFilter == clicked) null else clicked
-                        viewModel.selectStatusFilter(next)
-                    },
-                    onEditBudgetLimit = { showBudgetDialog = true }
+            // Mode Switcher: Library vs Opt-in Price Radar
+            item(key = "collection_mode_switcher") {
+                CollectionModeSwitcher(
+                    selectedMode = state.viewMode,
+                    trackedCount = state.summary.trackedCount,
+                    onSelectMode = viewModel::selectViewMode
                 )
             }
 
-            // Search & Filter Bar (visible once user has at least 1 game)
-            if (state.allGames.isNotEmpty()) {
-                item(key = "collection_search_and_filters") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = state.searchQuery,
-                            onValueChange = viewModel::updateSearchQuery,
-                            placeholder = { Text(stringResource(R.string.collection_search_hint)) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary
-                                )
+            if (state.viewMode == CollectionViewMode.PRICE_RADAR) {
+                item(key = "price_radar_dashboard") {
+                    PriceRadarDashboardCard(
+                        trackedCount = state.summary.trackedCount,
+                        targetHitCount = state.summary.targetHitTrackedCount,
+                        onOpenPicker = { showTrackedPickerSheet = true }
+                    )
+                }
+
+                if (state.trackedGames.isEmpty()) {
+                    item(key = "price_radar_empty") {
+                        EmptyStateCard(
+                            icon = Icons.Rounded.TrackChanges,
+                            title = stringResource(R.string.collection_radar_empty_title),
+                            body = stringResource(R.string.collection_radar_empty_body),
+                            action = {
+                                Button(
+                                    onClick = { showTrackedPickerSheet = true },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.testTag("radar_empty_pick_games_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(stringResource(R.string.collection_radar_manage_games))
+                                }
                             },
-                            trailingIcon = {
-                                if (state.searchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { viewModel.updateSearchQuery("") }) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = stringResource(R.string.action_cancel)
+                            modifier = Modifier.testTag("price_radar_empty_state")
+                        )
+                    }
+                } else {
+                    items(
+                        items = state.trackedGames,
+                        key = { "radar_game_${it.id}" }
+                    ) { game ->
+                        val untrackedMsg = stringResource(R.string.collection_track_disabled_snackbar, game.title)
+                        TrackedGameRadarCard(
+                            game = game,
+                            fallbackCurrency = state.activeCurrency,
+                            onUpdatePrice = { quickPriceTargetGame = game },
+                            onCheckInEShop = { game.url?.let(onOpenUrlInEShop) },
+                            onStopTracking = {
+                                viewModel.setPriceTracked(game, false)
+                                onStatusMessage(untrackedMsg)
+                            },
+                            onOpenDetails = { detailGameId = game.id },
+                            modifier = Modifier.animateItem()
+                        )
+                    }
+                }
+            } else {
+                // Multi-select Batch Action Bar
+                item(key = "collection_batch_bar_wrapper") {
+                    AnimatedVisibility(visible = state.isSelectionMode) {
+                        val updatedTemplate = stringResource(R.string.collection_batch_updated_snackbar)
+                        val deletedTemplate = stringResource(R.string.collection_batch_deleted_snackbar)
+                        val count = state.selectedIds.size
+                        CollectionBatchActionBar(
+                            selectedCount = count,
+                            onSelectAll = viewModel::selectAllDisplayed,
+                            onClearSelection = viewModel::clearSelectionMode,
+                            onBatchStatus = { newStatus ->
+                                viewModel.applyBatchStatus(newStatus)
+                                onStatusMessage(String.format(updatedTemplate, count))
+                            },
+                            onBatchTrack = { tracked ->
+                                viewModel.applyBatchPriceTracked(tracked)
+                                onStatusMessage(String.format(updatedTemplate, count))
+                            },
+                            onBatchDelete = {
+                                viewModel.deleteSelectedGames()
+                                onStatusMessage(String.format(deletedTemplate, count))
+                            }
+                        )
+                    }
+                }
+
+                // Budget & Pipeline Overview Hero Card
+                item(key = "collection_dashboard") {
+                    CollectionOverviewCard(
+                        summary = state.summary,
+                        currency = state.activeCurrency,
+                        monthlyBudgetLimit = state.monthlyBudgetLimit,
+                        totalSavingsUnderBudget = state.totalSavingsUnderBudget,
+                        selectedStatus = state.selectedStatusFilter,
+                        onSelectStatus = { clicked ->
+                            val next = if (state.selectedStatusFilter == clicked) null else clicked
+                            viewModel.selectStatusFilter(next)
+                        },
+                        onEditBudgetLimit = { showBudgetDialog = true }
+                    )
+                }
+
+                // Search & Filter Bar (visible once user has at least 1 game)
+                if (state.allGames.isNotEmpty()) {
+                    item(key = "collection_search_and_filters") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = state.searchQuery,
+                                onValueChange = viewModel::updateSearchQuery,
+                                placeholder = { Text(stringResource(R.string.collection_search_hint)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (state.searchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { viewModel.updateSearchQuery("") }) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = stringResource(R.string.action_cancel)
+                                            )
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(18.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    focusedBorderColor = MaterialTheme.colorScheme.secondary,
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("collection_search_input")
+                            )
+
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item(key = "filter_all") {
+                                    StatusFilterPill(
+                                        label = "${stringResource(R.string.collection_filter_all)} (${state.summary.totalCount})",
+                                        selected = state.selectedStatusFilter == null &&
+                                            !state.filterToggles.withinBudgetOnly &&
+                                            !state.filterToggles.trackedOnly &&
+                                            !state.filterToggles.pinnedOnly &&
+                                            !state.filterToggles.hideCompleted,
+                                        onClick = { viewModel.clearAllFilters() },
+                                        testTag = "collection_filter_all"
+                                    )
+                                }
+                                items(
+                                    items = GameCollectionStatus.entries,
+                                    key = { "filter_${it.name}" }
+                                ) { status ->
+                                    val count = when (status) {
+                                        GameCollectionStatus.TO_BUY -> state.summary.toBuyCount
+                                        GameCollectionStatus.WAITING_DEAL -> state.summary.waitingDealCount
+                                        GameCollectionStatus.PLAYING -> state.summary.playingCount
+                                        GameCollectionStatus.COMPLETED -> state.summary.completedCount
+                                    }
+                                    StatusFilterPill(
+                                        label = "${stringResource(status.labelRes())} ($count)",
+                                        selected = state.selectedStatusFilter == status,
+                                        onClick = {
+                                            val next = if (state.selectedStatusFilter == status) null else status
+                                            viewModel.selectStatusFilter(next)
+                                        },
+                                        testTag = "collection_filter_${status.name.lowercase()}"
+                                    )
+                                }
+                            }
+
+                            // Smart quick filters
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item(key = "smart_within_budget") {
+                                    SmartFilterToggleChip(
+                                        label = stringResource(
+                                            R.string.collection_filter_within_budget,
+                                            state.summary.withinBudgetCount
+                                        ),
+                                        icon = Icons.Rounded.CheckCircle,
+                                        selected = state.filterToggles.withinBudgetOnly,
+                                        onClick = viewModel::toggleWithinBudgetFilter,
+                                        testTag = "collection_filter_within_budget"
+                                    )
+                                }
+                                if (state.summary.trackedCount > 0 || state.filterToggles.trackedOnly) {
+                                    item(key = "smart_tracked") {
+                                        SmartFilterToggleChip(
+                                            label = stringResource(
+                                                R.string.collection_filter_tracked,
+                                                state.summary.trackedCount
+                                            ),
+                                            icon = Icons.Rounded.TrackChanges,
+                                            selected = state.filterToggles.trackedOnly,
+                                            onClick = viewModel::toggleTrackedFilter,
+                                            testTag = "collection_filter_tracked"
                                         )
                                     }
                                 }
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(18.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                focusedBorderColor = MaterialTheme.colorScheme.secondary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("collection_search_input")
-                        )
-
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            item(key = "filter_all") {
-                                StatusFilterPill(
-                                    label = "${stringResource(R.string.collection_filter_all)} (${state.summary.totalCount})",
-                                    selected = state.selectedStatusFilter == null,
-                                    onClick = { viewModel.selectStatusFilter(null) },
-                                    testTag = "collection_filter_all"
-                                )
-                            }
-                            items(
-                                items = GameCollectionStatus.entries,
-                                key = { "filter_${it.name}" }
-                            ) { status ->
-                                val count = when (status) {
-                                    GameCollectionStatus.TO_BUY -> state.summary.toBuyCount
-                                    GameCollectionStatus.WAITING_DEAL -> state.summary.waitingDealCount
-                                    GameCollectionStatus.PLAYING -> state.summary.playingCount
-                                    GameCollectionStatus.COMPLETED -> state.summary.completedCount
+                                if (state.pinnedCount > 0 || state.filterToggles.pinnedOnly) {
+                                    item(key = "smart_pinned") {
+                                        SmartFilterToggleChip(
+                                            label = stringResource(
+                                                R.string.collection_filter_pinned,
+                                                state.pinnedCount
+                                            ),
+                                            icon = Icons.Rounded.PushPin,
+                                            selected = state.filterToggles.pinnedOnly,
+                                            onClick = viewModel::togglePinnedFilter,
+                                            testTag = "collection_filter_pinned"
+                                        )
+                                    }
                                 }
-                                StatusFilterPill(
-                                    label = "${stringResource(status.labelRes())} ($count)",
-                                    selected = state.selectedStatusFilter == status,
-                                    onClick = { viewModel.selectStatusFilter(status) },
-                                    testTag = "collection_filter_${status.name.lowercase()}"
-                                )
+                                if (state.summary.completedCount > 0 || state.filterToggles.hideCompleted) {
+                                    item(key = "smart_hide_completed") {
+                                        SmartFilterToggleChip(
+                                            label = stringResource(R.string.collection_filter_hide_completed),
+                                            icon = Icons.Rounded.VisibilityOff,
+                                            selected = state.filterToggles.hideCompleted,
+                                            onClick = viewModel::toggleHideCompleted,
+                                            testTag = "collection_filter_hide_completed"
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            // Empty States or Game List
-            if (state.allGames.isEmpty()) {
-                item(key = "collection_empty") {
-                    EmptyStateCard(
-                        icon = Icons.Rounded.Inventory2,
-                        title = stringResource(R.string.collection_empty_title),
-                        body = stringResource(R.string.collection_empty_body),
-                        action = {
-                            Button(
-                                onClick = onOpenAddDialog,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.testTag("collection_empty_add_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.collection_add_game))
-                            }
-                        },
-                        modifier = Modifier.testTag("collection_empty_state")
-                    )
-                }
-            } else if (state.displayedGames.isEmpty()) {
-                item(key = "collection_no_matches") {
-                    EmptyStateCard(
-                        icon = Icons.Rounded.Search,
-                        title = stringResource(R.string.collection_no_matches_title),
-                        body = stringResource(R.string.collection_no_matches_body),
-                        modifier = Modifier.testTag("collection_no_matches_state")
-                    )
-                }
-            } else {
-                items(
-                    items = state.displayedGames,
-                    key = { "collection_game_${it.id}" }
-                ) { game ->
-                    val slug = remember(game.url, game.gameSlug) {
-                        (game.gameSlug ?: UrlSafetyValidator.extractEShopGameSlug(game.url))
-                            ?.lowercase(Locale.ROOT)
+                // Empty States or Game List
+                if (state.allGames.isEmpty()) {
+                    item(key = "collection_empty") {
+                        EmptyStateCard(
+                            icon = Icons.Rounded.Inventory2,
+                            title = stringResource(R.string.collection_empty_title),
+                            body = stringResource(R.string.collection_empty_body),
+                            action = {
+                                Button(
+                                    onClick = onOpenAddDialog,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.testTag("collection_empty_add_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(stringResource(R.string.collection_add_game))
+                                }
+                            },
+                            modifier = Modifier.testTag("collection_empty_state")
+                        )
                     }
-                    val isOfflineReady = slug != null && slug in cachedOfflineSlugs
-                    val statusUpdatedTemplate = stringResource(R.string.collection_status_updated_snackbar)
+                } else if (state.displayedGames.isEmpty()) {
+                    item(key = "collection_no_matches") {
+                        EmptyStateCard(
+                            icon = Icons.Rounded.Search,
+                            title = stringResource(R.string.collection_no_matches_title),
+                            body = stringResource(R.string.collection_no_matches_body),
+                            action = {
+                                OutlinedButton(
+                                    onClick = viewModel::clearAllFilters,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.testTag("collection_clear_filters_button")
+                                ) {
+                                    Text(stringResource(R.string.collection_clear_filters))
+                                }
+                            },
+                            modifier = Modifier.testTag("collection_no_matches_state")
+                        )
+                    }
+                } else {
+                    items(
+                        items = state.displayedGames,
+                        key = { "collection_game_${it.id}" }
+                    ) { game ->
+                        val slug = remember(game.url, game.gameSlug) {
+                            (game.gameSlug ?: UrlSafetyValidator.extractEShopGameSlug(game.url))
+                                ?.lowercase(Locale.ROOT)
+                        }
+                        val isOfflineReady = slug != null && slug in cachedOfflineSlugs
+                        val statusUpdatedTemplate = stringResource(R.string.collection_status_updated_snackbar)
+                        val trackOnMsg = stringResource(R.string.collection_track_enabled_snackbar, game.title)
+                        val trackOffMsg = stringResource(R.string.collection_track_disabled_snackbar, game.title)
+                        val nextStatus = game.status.nextStatus()
+                        val nextStatusLabel = stringResource(nextStatus.labelRes())
 
-                    CollectionGameCard(
-                        game = game,
-                        fallbackCurrency = state.activeCurrency,
-                        isOfflineReady = isOfflineReady,
-                        onSelectStatus = { newStatus, statusLabel ->
-                            viewModel.updateStatus(game, newStatus)
-                            onStatusMessage(String.format(statusUpdatedTemplate, game.title, statusLabel))
-                        },
-                        onTogglePin = { viewModel.togglePinned(game) },
-                        onOpenInEShop = {
-                            game.url?.let(onOpenUrlInEShop)
-                        },
-                        onEdit = { onOpenEditDialog(game) },
-                        onShare = { onShareGame(game, state.activeCurrency) },
-                        onDelete = {
-                            viewModel.removeGame(game)
-                            onShowUndoRemoval(game)
-                        },
-                        modifier = Modifier.animateItem()
-                    )
+                        CollectionGameCard(
+                            game = game,
+                            fallbackCurrency = state.activeCurrency,
+                            isOfflineReady = isOfflineReady,
+                            isSelectionMode = state.isSelectionMode,
+                            isSelected = game.id in state.selectedIds,
+                            onCardClick = {
+                                if (state.isSelectionMode) {
+                                    viewModel.toggleGameSelected(game.id)
+                                } else {
+                                    detailGameId = game.id
+                                }
+                            },
+                            onCardLongClick = {
+                                if (!state.isSelectionMode) {
+                                    viewModel.enterSelectionMode(game.id)
+                                } else {
+                                    viewModel.toggleGameSelected(game.id)
+                                }
+                            },
+                            onSelectStatus = { newStatus, statusLabel ->
+                                viewModel.updateStatus(game, newStatus)
+                                onStatusMessage(String.format(statusUpdatedTemplate, game.title, statusLabel))
+                            },
+                            onAdvanceStatus = {
+                                viewModel.updateStatus(game, nextStatus)
+                                onStatusMessage(String.format(statusUpdatedTemplate, game.title, nextStatusLabel))
+                            },
+                            onQuickPriceClick = { quickPriceTargetGame = game },
+                            onTogglePriceTracked = {
+                                val next = !game.isPriceTracked
+                                viewModel.setPriceTracked(game, next)
+                                onStatusMessage(if (next) trackOnMsg else trackOffMsg)
+                            },
+                            onTogglePin = { viewModel.togglePinned(game) },
+                            onOpenInEShop = {
+                                game.url?.let(onOpenUrlInEShop)
+                            },
+                            onEdit = { onOpenEditDialog(game) },
+                            onShare = { onShareGame(game, state.activeCurrency) },
+                            onDelete = {
+                                viewModel.removeGame(game)
+                                onShowUndoRemoval(game)
+                            },
+                            modifier = Modifier.animateItem()
+                        )
+                    }
                 }
             }
         }
 
         // Primary Add FAB anchored cleanly above the bottom dock
-        ExtendedFloatingActionButton(
-            onClick = onOpenAddDialog,
-            icon = {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = null
-                )
-            },
-            text = { Text(stringResource(R.string.collection_add_game)) },
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = 18.dp)
-                .testTag("collection_add_fab")
-        )
+        if (!state.isSelectionMode) {
+            ExtendedFloatingActionButton(
+                onClick = onOpenAddDialog,
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null
+                    )
+                },
+                text = { Text(stringResource(R.string.collection_add_game)) },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp, bottom = 18.dp)
+                    .testTag("collection_add_fab")
+            )
+        }
     }
 
     if (showBudgetDialog) {
@@ -381,6 +679,63 @@ fun CollectionScreen(
             }
         )
     }
+
+    quickPriceTargetGame?.let { target ->
+        val updatedMsg = stringResource(R.string.collection_updated_snackbar, target.title)
+        QuickPriceUpdateDialog(
+            gameTitle = target.title,
+            initialNotedPrice = target.notedPrice,
+            initialTargetBudget = target.targetBudget,
+            currencyCode = target.currencyCode.ifBlank { state.activeCurrency.code },
+            onDismiss = { quickPriceTargetGame = null },
+            onSave = { newNoted, newBudget ->
+                viewModel.updatePriceAndBudget(target, newNoted, newBudget)
+                quickPriceTargetGame = null
+                onStatusMessage(updatedMsg)
+            }
+        )
+    }
+
+    if (showTrackedPickerSheet) {
+        TrackedGamesPickerBottomSheet(
+            games = state.allGames,
+            fallbackCurrency = state.activeCurrency,
+            onToggleTracked = { game, tracked ->
+                viewModel.setPriceTracked(game, tracked)
+            },
+            onOpenAddGame = onOpenAddDialog,
+            onDismiss = { showTrackedPickerSheet = false }
+        )
+    }
+
+    activeDetailGame?.let { game ->
+        val statusTemplate = stringResource(R.string.collection_status_updated_snackbar)
+        val trackOnMsg = stringResource(R.string.collection_track_enabled_snackbar, game.title)
+        val trackOffMsg = stringResource(R.string.collection_track_disabled_snackbar, game.title)
+        CollectionGameDetailBottomSheet(
+            game = game,
+            fallbackCurrency = state.activeCurrency,
+            onSelectStatus = { newStatus ->
+                viewModel.updateStatus(game, newStatus)
+                val statusLabel = context.getString(newStatus.labelRes())
+                onStatusMessage(String.format(statusTemplate, game.title, statusLabel))
+            },
+            onTogglePriceTracked = { tracked ->
+                viewModel.setPriceTracked(game, tracked)
+                onStatusMessage(if (tracked) trackOnMsg else trackOffMsg)
+            },
+            onQuickPriceClick = { quickPriceTargetGame = game },
+            onTogglePin = { viewModel.togglePinned(game) },
+            onOpenInEShop = { game.url?.let(onOpenUrlInEShop) },
+            onEdit = { onOpenEditDialog(game) },
+            onShare = { onShareGame(game, state.activeCurrency) },
+            onDelete = {
+                viewModel.removeGame(game)
+                onShowUndoRemoval(game)
+            },
+            onDismiss = { detailGameId = null }
+        )
+    }
 }
 
 @Composable
@@ -388,6 +743,7 @@ private fun CollectionOverviewCard(
     summary: CollectionSummary,
     currency: SupportedCurrency,
     monthlyBudgetLimit: Double?,
+    totalSavingsUnderBudget: Double,
     selectedStatus: GameCollectionStatus?,
     onSelectStatus: (GameCollectionStatus) -> Unit,
     onEditBudgetLimit: () -> Unit
@@ -465,6 +821,15 @@ private fun CollectionOverviewCard(
                     selected = selectedStatus == GameCollectionStatus.COMPLETED,
                     onClick = { onSelectStatus(GameCollectionStatus.COMPLETED) },
                     modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Visual Segmented Collection Distribution & Completion Analytics
+            if (summary.totalCount > 0) {
+                CollectionAnalyticsStrip(
+                    summary = summary,
+                    currency = currency,
+                    totalSavingsUnderBudget = totalSavingsUnderBudget
                 )
             }
 
@@ -708,11 +1073,148 @@ private fun StatusFilterPill(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun CollectionAnalyticsStrip(
+    summary: CollectionSummary,
+    currency: SupportedCurrency,
+    totalSavingsUnderBudget: Double
+) {
+    val segments = listOf(
+        summary.toBuyCount to MaterialTheme.colorScheme.primary,
+        summary.waitingDealCount to MaterialTheme.colorScheme.tertiary,
+        summary.playingCount to MaterialTheme.colorScheme.secondary,
+        summary.completedCount to EShopRadarThemeTokens.accents.quaternaryAccent
+    ).filter { it.first > 0 }
+    val completionPercent = if (summary.totalCount > 0) {
+        ((summary.completedCount * 100f) / summary.totalCount).toInt()
+    } else {
+        0
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            segments.forEach { (count, color) ->
+                Box(
+                    modifier = Modifier
+                        .weight(count.toFloat())
+                        .height(8.dp)
+                        .background(color)
+                )
+            }
+        }
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            StatusPill(
+                label = stringResource(R.string.collection_stats_completion, completionPercent),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = EShopRadarThemeTokens.accents.quaternaryAccent
+            )
+            if (summary.trackedCount > 0) {
+                StatusPill(
+                    label = stringResource(R.string.collection_stats_tracked, summary.trackedCount),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.secondary,
+                    leadingIcon = Icons.Rounded.TrackChanges
+                )
+            }
+            if (summary.withinBudgetCount > 0) {
+                StatusPill(
+                    label = stringResource(R.string.collection_stats_bargains, summary.withinBudgetCount),
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    leadingIcon = Icons.Rounded.CheckCircle
+                )
+            }
+            if (totalSavingsUnderBudget > 0.0) {
+                StatusPill(
+                    label = stringResource(
+                        R.string.collection_stats_potential_savings,
+                        GameCollectionRepository.formatAmount(totalSavingsUnderBudget),
+                        currency.code
+                    ),
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmartFilterToggleChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) {
+                    MaterialTheme.colorScheme.secondary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@Composable
 private fun CollectionGameCard(
     game: CollectionGame,
     fallbackCurrency: SupportedCurrency,
     isOfflineReady: Boolean,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    onCardClick: () -> Unit,
+    onCardLongClick: () -> Unit,
     onSelectStatus: (GameCollectionStatus, String) -> Unit,
+    onAdvanceStatus: () -> Unit,
+    onQuickPriceClick: () -> Unit,
+    onTogglePriceTracked: () -> Unit,
     onTogglePin: () -> Unit,
     onOpenInEShop: () -> Unit,
     onEdit: () -> Unit,
@@ -721,6 +1223,7 @@ private fun CollectionGameCard(
     modifier: Modifier = Modifier
 ) {
     var statusMenuExpanded by remember { mutableStateOf(false) }
+    var moreMenuExpanded by remember { mutableStateOf(false) }
     val currencyCode = game.currencyCode.ifBlank { fallbackCurrency.code }
     val statusColors = when (game.status) {
         GameCollectionStatus.TO_BUY -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
@@ -729,20 +1232,32 @@ private fun CollectionGameCard(
         GameCollectionStatus.COMPLETED -> EShopRadarThemeTokens.accents.quaternaryAccent.copy(alpha = 0.22f) to MaterialTheme.colorScheme.onSurface
     }
 
+    val borderColor = when {
+        isSelected -> MaterialTheme.colorScheme.primary
+        game.isPriceTracked -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.72f)
+        game.isPinned -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
         border = BorderStroke(
-            width = if (game.isPinned) 1.5.dp else 1.dp,
-            color = if (game.isPinned) {
-                MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            }
+            width = if (isSelected || game.isPinned || game.isPriceTracked) 1.5.dp else 1.dp,
+            color = borderColor
         ),
-        shadowElevation = if (game.isPinned) 4.dp else 1.dp,
+        shadowElevation = if (game.isPinned || isSelected) 4.dp else 1.dp,
         modifier = modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .combinedClickable(
+                onClick = onCardClick,
+                onLongClick = onCardLongClick
+            )
             .testTag("collection_game_card_${game.id}")
     ) {
         Column(
@@ -751,12 +1266,23 @@ private fun CollectionGameCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Top Row: Title + Pin + Quick Status Dropdown Pill
+            // Top Row: Optional selection check + Title + Quick Status Dropdown Pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (isSelectionMode) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = null,
+                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .size(22.dp)
+                    )
+                }
+
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = game.title,
@@ -765,31 +1291,8 @@ private fun CollectionGameCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (game.rating != null && game.rating in 1..5) {
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            repeat(game.rating) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Star,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            Text(
-                                text = "${game.rating}/5",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 4.dp)
-                            )
-                        }
-                    }
                 }
 
-                // Tappable Status Selector Pill
                 Box {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
@@ -864,8 +1367,10 @@ private fun CollectionGameCard(
                 }
             }
 
-            // Metadata Badges (Noted Price, Target Budget, Within Budget, Region, Offline Ready)
-            val hasBadges = game.notedPrice != null ||
+            // Metadata Badges
+            val hasBadges = game.isPriceTracked ||
+                game.isPinned ||
+                game.notedPrice != null ||
                 game.targetBudget != null ||
                 !game.storeRegion.isNullOrBlank() ||
                 isOfflineReady
@@ -874,6 +1379,14 @@ private fun CollectionGameCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (game.isPriceTracked) {
+                        StatusPill(
+                            label = stringResource(R.string.collection_track_badge),
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            leadingIcon = Icons.Rounded.TrackChanges
+                        )
+                    }
                     game.notedPrice?.let { price ->
                         StatusPill(
                             label = stringResource(
@@ -923,97 +1436,219 @@ private fun CollectionGameCard(
                 }
             }
 
-            // Optional Personal Note
-            if (!game.notes.isNullOrBlank()) {
-                Text(
-                    text = game.notes,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            // Action Bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                if (game.hasEShopLink) {
-                    Button(
-                        onClick = onOpenInEShop,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("collection_open_eshop_${game.id}")
+            // Visual Budget Comparison Progress Strip
+            val noted = game.notedPrice
+            val target = game.targetBudget
+            if (noted != null && target != null && target > 0.0) {
+                val delta = noted - target
+                val ratio = (target / noted).toFloat().coerceIn(0.08f, 1f)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.collection_open_eshop_cta),
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                } else {
-                    Spacer(modifier = Modifier.width(1.dp))
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onTogglePin,
-                        modifier = Modifier.testTag("collection_pin_${game.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PushPin,
-                            contentDescription = stringResource(R.string.collection_pin_desc),
-                            tint = if (game.isPinned) {
+                            text = when {
+                                delta < 0.0 -> stringResource(
+                                    R.string.collection_card_under_budget,
+                                    GameCollectionRepository.formatAmount(-delta),
+                                    currencyCode,
+                                    game.budgetAdvantagePercent ?: 0
+                                )
+                                delta == 0.0 -> stringResource(R.string.collection_card_at_budget)
+                                else -> stringResource(
+                                    R.string.collection_card_over_budget,
+                                    GameCollectionRepository.formatAmount(delta),
+                                    currencyCode
+                                )
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (delta <= 0.0) {
                                 MaterialTheme.colorScheme.secondary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                        LinearProgressIndicator(
+                            progress = { if (delta <= 0.0) 1f else ratio },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(999.dp)),
+                            color = if (delta <= 0.0) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.primary
                             },
-                            modifier = Modifier.size(20.dp)
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                         )
                     }
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier.testTag("collection_edit_${game.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = stringResource(R.string.collection_edit_desc),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
+                }
+            }
+
+            // Clean Action Bar (hidden during multi-select mode to avoid accidental taps)
+            if (!isSelectionMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    if (game.hasEShopLink) {
+                        Button(
+                            onClick = onOpenInEShop,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("collection_open_eshop_${game.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.collection_open_eshop_cta),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.width(1.dp))
                     }
-                    IconButton(
-                        onClick = onShare,
-                        modifier = Modifier.testTag("collection_share_${game.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = stringResource(R.string.collection_share_desc),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.testTag("collection_delete_${game.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = stringResource(R.string.collection_delete_desc, game.title),
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(20.dp)
-                        )
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onQuickPriceClick,
+                            modifier = Modifier.testTag("collection_quick_price_${game.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AttachMoney,
+                                contentDescription = stringResource(R.string.collection_quick_price_desc),
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onTogglePriceTracked,
+                            modifier = Modifier.testTag("collection_track_toggle_${game.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.TrackChanges,
+                                contentDescription = stringResource(R.string.collection_track_toggle_desc),
+                                tint = if (game.isPriceTracked) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onAdvanceStatus,
+                            modifier = Modifier.testTag("collection_next_stage_${game.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DoubleArrow,
+                                contentDescription = stringResource(R.string.collection_next_stage_desc),
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { moreMenuExpanded = true },
+                                modifier = Modifier.testTag("collection_more_${game.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = stringResource(R.string.collection_more_actions_desc),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = moreMenuExpanded,
+                                onDismissRequest = { moreMenuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                if (game.isPinned) R.string.collection_unpin_action
+                                                else R.string.collection_pin_action
+                                            )
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PushPin,
+                                            contentDescription = null,
+                                            tint = if (game.isPinned) {
+                                                MaterialTheme.colorScheme.secondary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    },
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        onTogglePin()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.collection_edit_desc)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        onEdit()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.collection_share_desc)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Share,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        onShare()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.collection_batch_delete),
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        onDelete()
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }

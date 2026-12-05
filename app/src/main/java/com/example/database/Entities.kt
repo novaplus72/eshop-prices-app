@@ -6,8 +6,11 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.domain.CollectionGame
 import com.example.domain.GameCollectionStatus
+import com.example.domain.PriceSnapshot
 import com.example.domain.RecentlyViewedItem
 import com.example.domain.SupportedCurrency
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 @Entity(
     tableName = "collection_games",
@@ -42,6 +45,10 @@ data class CollectionGameEntity(
     val notes: String? = null,
     @ColumnInfo(name = "is_pinned", defaultValue = "0")
     val isPinned: Boolean = false,
+    @ColumnInfo(name = "is_price_tracked", defaultValue = "0")
+    val isPriceTracked: Boolean = false,
+    @ColumnInfo(name = "price_history_json", defaultValue = "'[]'")
+    val priceHistoryJson: String = "[]",
     @ColumnInfo(name = "created_at")
     val createdAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "updated_at")
@@ -60,11 +67,31 @@ data class CollectionGameEntity(
         rating = rating,
         notes = notes,
         isPinned = isPinned,
+        isPriceTracked = isPriceTracked,
+        priceHistory = decodePriceHistory(priceHistoryJson),
         createdAt = createdAt,
         updatedAt = updatedAt
     )
 
     companion object {
+        private val historyJson = Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+            encodeDefaults = true
+        }
+
+        fun encodePriceHistory(history: List<PriceSnapshot>): String {
+            return runCatching { historyJson.encodeToString(history.takeLast(30)) }.getOrDefault("[]")
+        }
+
+        fun decodePriceHistory(raw: String?): List<PriceSnapshot> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return runCatching { historyJson.decodeFromString<List<PriceSnapshot>>(raw) }
+                .getOrDefault(emptyList())
+                .filter { it.price.isFinite() && it.price > 0.0 }
+                .sortedBy { it.recordedAt }
+        }
+
         fun fromDomain(game: CollectionGame): CollectionGameEntity = CollectionGameEntity(
             id = game.id,
             title = game.title,
@@ -78,6 +105,8 @@ data class CollectionGameEntity(
             rating = game.rating,
             notes = game.notes,
             isPinned = game.isPinned,
+            isPriceTracked = game.isPriceTracked,
+            priceHistoryJson = encodePriceHistory(game.priceHistory),
             createdAt = game.createdAt,
             updatedAt = game.updatedAt
         )

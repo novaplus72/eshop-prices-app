@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.domain.CollectionGame
 import com.example.domain.GameCollectionStatus
+import com.example.domain.PriceSnapshot
 import com.example.domain.SupportedCurrency
 import com.example.domain.UrlSafetyValidator
 import java.io.ByteArrayOutputStream
@@ -21,7 +22,9 @@ data class CollectionBackupItem(
     val storeRegion: String? = null,
     val rating: Int? = null,
     val notes: String? = null,
-    val isPinned: Boolean = false
+    val isPinned: Boolean = false,
+    val isPriceTracked: Boolean = false,
+    val priceHistory: List<PriceSnapshot> = emptyList()
 )
 
 @Serializable
@@ -32,7 +35,7 @@ data class CollectionBackupPayload(
     val games: List<CollectionBackupItem> = emptyList()
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 2
+        const val CURRENT_SCHEMA_VERSION = 3
     }
 }
 
@@ -78,7 +81,9 @@ object CollectionBackupManager {
                     storeRegion = game.storeRegion,
                     rating = game.rating,
                     notes = game.notes,
-                    isPinned = game.isPinned
+                    isPinned = game.isPinned,
+                    isPriceTracked = game.isPriceTracked,
+                    priceHistory = game.priceHistory
                 )
             }
         )
@@ -136,6 +141,13 @@ object CollectionBackupManager {
         val safeRegion = item.storeRegion?.trim()?.take(48)?.takeIf { it.isNotEmpty() }
         val safeRating = item.rating?.takeIf { it in 1..5 }
         val safeNotes = item.notes?.trim()?.take(400)?.takeIf { it.isNotEmpty() }
+        val safeHistory = item.priceHistory
+            .filter { it.price.isFinite() && it.price > 0.0 && it.price <= 1_000_000.0 }
+            .map {
+                it.copy(currencyCode = SupportedCurrency.fromCode(it.currencyCode).code)
+            }
+            .sortedBy { it.recordedAt }
+            .takeLast(30)
 
         return CollectionBackupItem(
             title = cleanTitle,
@@ -147,7 +159,9 @@ object CollectionBackupManager {
             storeRegion = safeRegion,
             rating = safeRating,
             notes = safeNotes,
-            isPinned = item.isPinned
+            isPinned = item.isPinned,
+            isPriceTracked = item.isPriceTracked,
+            priceHistory = safeHistory
         )
     }
 }

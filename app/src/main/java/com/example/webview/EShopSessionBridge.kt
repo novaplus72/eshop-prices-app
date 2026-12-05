@@ -55,16 +55,6 @@ object EShopSessionBridge {
     fun resolveUserAgent(): String = resolvedUserAgent
 
     /**
-     * Builds a clean desktop-mode User-Agent derived from the device's genuine Chromium version
-     * when the user explicitly toggles Desktop View on eShop-Prices comparison tables.
-     */
-    fun buildDesktopUserAgent(rawUserAgent: String?): String {
-        val chromeMatch = Regex("Chrome/[\\d.]+").find(rawUserAgent.orEmpty())?.value
-            ?: "Chrome/131.0.0.0"
-        return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) $chromeMatch Safari/537.36"
-    }
-
-    /**
      * Returns CookieManager cookies ONLY for verified eShop-Prices URLs.
      * Safe to invoke in pure JVM unit tests (returns null if Android WebView CookieManager is unavailable).
      */

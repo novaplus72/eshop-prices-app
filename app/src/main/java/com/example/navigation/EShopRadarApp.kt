@@ -370,7 +370,39 @@ fun EShopRadarApp(
                                         prefilledPrice = prefilledPrice
                                     )
                                 },
+                                onQuickAddToCollection = { title, url ->
+                                    collectionViewModel.addGame(
+                                        title = title,
+                                        url = UrlSafetyValidator.normalizeOptionalUrl(url),
+                                        status = GameCollectionStatus.TO_BUY,
+                                        notedPrice = null,
+                                        targetBudget = null,
+                                        storeRegion = null,
+                                        rating = null,
+                                        notes = null
+                                    )
+                                    showMessage(context.getString(R.string.collection_added_snackbar, title))
+                                },
+                                onCycleGameStatus = { game ->
+                                    val statuses = GameCollectionStatus.entries
+                                    val nextStatus = statuses[(statuses.indexOf(game.status) + 1) % statuses.size]
+                                    collectionViewModel.updateStatus(game, nextStatus)
+                                    val statusLabel = when (nextStatus) {
+                                        GameCollectionStatus.TO_BUY -> context.getString(R.string.collection_status_to_buy)
+                                        GameCollectionStatus.WAITING_DEAL -> context.getString(R.string.collection_status_waiting_deal)
+                                        GameCollectionStatus.PLAYING -> context.getString(R.string.collection_status_playing)
+                                        GameCollectionStatus.COMPLETED -> context.getString(R.string.collection_status_completed)
+                                    }
+                                    showMessage(
+                                        context.getString(
+                                            R.string.collection_status_updated_snackbar,
+                                            game.title,
+                                            statusLabel
+                                        )
+                                    )
+                                },
                                 onCurrencyChipClick = { showQuickCurrencySheet = true },
+                                onSelectCurrency = settingsViewModel::setCurrency,
                                 onSearchRecorded = discoverViewModel::recordSearch,
                                 onSharePageClick = { pageTitle, pageUrl ->
                                     val shareBody = if (pageTitle.isNotBlank()) {
@@ -453,6 +485,7 @@ fun EShopRadarApp(
                                     },
                                     onOpenUrlInEShop = ::openUrlInEShopTab,
                                     onShareGame = ::shareCollectionGame,
+                                    onExportCollection = ::sharePlainText,
                                     onShowUndoRemoval = ::showUndoRemovalSnackbar,
                                     onStatusMessage = ::showMessage
                                 )
@@ -506,9 +539,7 @@ fun EShopRadarApp(
                 initialStatus = existing?.status ?: GameCollectionStatus.TO_BUY,
                 initialNotedPrice = request.prefilledPrice ?: existing?.notedPrice,
                 initialTargetBudget = existing?.targetBudget,
-                initialStoreRegion = existing?.storeRegion.orEmpty(),
-                initialRating = existing?.rating,
-                initialNotes = existing?.notes.orEmpty(),
+                initialIsPriceTracked = existing?.isPriceTracked ?: false,
                 currency = preferences.currency,
                 onDismiss = { pendingEditor = null },
                 onDelete = if (existing != null) {
@@ -518,7 +549,7 @@ fun EShopRadarApp(
                         showUndoRemovalSnackbar(existing)
                     }
                 } else null,
-                onConfirm = { title, url, status, notedPrice, targetBudget, storeRegion, rating, notes ->
+                onConfirm = { title, url, status, notedPrice, targetBudget, isPriceTracked ->
                     if (existing != null) {
                         collectionViewModel.updateGame(
                             existing = existing,
@@ -527,9 +558,10 @@ fun EShopRadarApp(
                             status = status,
                             notedPrice = notedPrice,
                             targetBudget = targetBudget,
-                            storeRegion = storeRegion,
-                            rating = rating,
-                            notes = notes
+                            storeRegion = existing.storeRegion,
+                            rating = existing.rating,
+                            notes = existing.notes,
+                            isPriceTracked = isPriceTracked
                         )
                         showMessage(context.getString(R.string.collection_updated_snackbar, title))
                     } else {
@@ -539,9 +571,10 @@ fun EShopRadarApp(
                             status = status,
                             notedPrice = notedPrice,
                             targetBudget = targetBudget,
-                            storeRegion = storeRegion,
-                            rating = rating,
-                            notes = notes
+                            storeRegion = null,
+                            rating = null,
+                            notes = null,
+                            isPriceTracked = isPriceTracked
                         )
                         showMessage(context.getString(R.string.collection_added_snackbar, title))
                     }
